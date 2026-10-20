@@ -1,0 +1,1397 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#3949AB" id="themeColor">
+<script>(function(){var t="";try{t=localStorage.getItem("tj-theme")||""}catch(e){}var d=t==="dark"||(t!=="light"&&matchMedia("(prefers-color-scheme: dark)").matches);if(d)document.documentElement.dataset.theme="dark";})();</script>
+<title>Журнал преподавателя</title>
+<style>
+:root{
+  --primary:#3949AB; --primary-d:#283593; --accent:#00897B; --bg:#F3F5FA; --card:#fff; --line:#E1E5EF;
+  --head:#EEF1F8; --text:#1F2430; --sub:#6B7280; --pos:#2E7D32; --neg:#C62828; --abs:#FDE2E1; --exc:#FFF3D1;
+  --today:#E6ECFF; --alt:#FAFBFE; --hdr:#3949AB; --btn:#E8EAF6; --input:#fff; --dlg:#fff; --mk:#ECEFF4;
+  --todayhead:#C5D3FF; --todayitem:#EEF2FF; --press:#D6DCF5; --dangbg:#FDECEA; --bar:#B2DFDB; --quick:#E0F2F1;
+  --okbg:#E8F5E9; --badbg:#FDECEA; --risk:#FFF4E5; --h3:#3949AB;
+  color-scheme:light;
+}
+:root[data-theme=dark]{
+  --primary:#7986CB; --primary-d:#9FA8DA; --accent:#26A69A; --bg:#12151C; --card:#1B2029; --line:#2E3543;
+  --head:#232936; --text:#E4E7EE; --sub:#98A1B0; --pos:#6CC070; --neg:#F06A66; --abs:#4B2427; --exc:#4A3E1C;
+  --today:#222C47; --alt:#1F242E; --hdr:#262D45; --btn:#2A3142; --input:#141821; --dlg:#1F2430; --mk:#2A3040;
+  --todayhead:#34437A; --todayitem:#222B45; --press:#39425C; --dangbg:#3F2224; --bar:#244744; --quick:#1E3B38;
+  --okbg:#1E3522; --badbg:#3F2224; --risk:#3D3020; --h3:#9FA8DA;
+  color-scheme:dark;
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{font:15px/1.35 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--text);display:flex;flex-direction:column}
+button,input,select,textarea{font:inherit;color:inherit}
+header{background:var(--hdr);color:#fff;display:flex;align-items:center;gap:8px;padding:8px 12px;padding-top:max(8px,env(safe-area-inset-top));flex-wrap:wrap}
+header h1{font-size:17px;margin:0 8px 0 0;white-space:nowrap}
+header select{background:rgba(255,255,255,.15);color:#fff;border:1px solid rgba(255,255,255,.35);border-radius:8px;padding:6px 8px;max-width:60vw}
+header select option{color:var(--text);background:var(--card)}
+#sync{margin-left:auto;font-size:12px;opacity:.9;cursor:pointer;white-space:nowrap}
+#sync.warn{background:#FFB300;color:#000;padding:3px 8px;border-radius:12px;opacity:1}
+nav{display:flex;background:var(--card);border-bottom:1px solid var(--line);overflow-x:auto}
+nav button{flex:1;min-width:84px;white-space:nowrap;border:0;background:none;padding:12px 6px;font-weight:600;color:var(--sub);border-bottom:3px solid transparent;cursor:pointer}
+nav button.on{color:var(--accent);border-bottom-color:var(--accent)}
+main{flex:1;overflow:auto;position:relative}
+.pad{padding:12px;max-width:900px;margin:0 auto}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px;margin-bottom:12px}
+.card h3{margin:0 0 8px;color:var(--h3);font-size:16px}
+.hint{color:var(--sub);font-size:12.5px}
+.btn{border:0;border-radius:8px;padding:9px 14px;background:var(--btn);cursor:pointer;font-weight:600}
+.btn.pri{background:var(--accent);color:#fff}
+.btn.dang{background:var(--dangbg);color:var(--neg)}
+.btn.flat{background:none;color:var(--primary)}
+.btn.sm{padding:6px 10px;font-size:13px}
+.btn:disabled{opacity:.5}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.grow{flex:1}
+input[type=text],input[type=number],input[type=date],textarea,select{border:1px solid var(--line);border-radius:8px;padding:8px;background:var(--input);min-width:0}
+input.num{width:72px;text-align:center}
+.toolbar{display:flex;gap:8px;align-items:center;padding:8px 12px;background:var(--card);border-bottom:1px solid var(--line);position:sticky;left:0;top:0;z-index:5;flex-wrap:wrap}
+.empty{text-align:center;color:var(--sub);padding:40px 16px}
+.empty b{display:block;font-size:18px;color:var(--text);margin-bottom:8px}
+/* журнал */
+.gridwrap{overflow:auto;height:calc(100% - 54px)}
+table.grid{border-collapse:separate;border-spacing:0}
+.grid th,.grid td{border-right:1px solid var(--line);border-bottom:1px solid var(--line)}
+.grid thead th{position:sticky;top:0;background:var(--head);z-index:2;font-weight:600;min-width:62px;height:52px;padding:2px 4px;cursor:pointer;font-size:13px}
+.grid thead th small{display:block;font-weight:400;color:var(--sub);font-size:10.5px;max-width:74px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.grid thead th.today{background:var(--todayhead)}
+.grid thead th.future{color:var(--sub)}
+.grid .name{position:sticky;left:0;background:var(--card);z-index:1;text-align:left;padding:0 8px;min-width:150px;max-width:230px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer;font-weight:400}
+.grid thead th.name{z-index:3;background:var(--head);color:var(--sub);font-size:12px}
+.grid .name .tot{float:right;font-weight:700;font-size:12px;margin-left:6px}
+.grid tr:nth-child(even) td{background:var(--alt)}
+.grid tr:nth-child(even) .name{background:var(--alt)}
+.grid td.c{height:44px;min-width:62px;max-width:80px;text-align:center;font-weight:700;font-size:13px;cursor:pointer;padding:1px 2px;user-select:none}
+.grid td.c.abs{background:var(--abs)!important;color:var(--neg)}
+.grid td.c.exc{background:var(--exc)!important}
+.grid td.c.today{background:var(--today)}
+.grid td.c:active{background:var(--press)!important}
+.grid td.c.pres{color:var(--pos);font-weight:400}
+.pos{color:var(--pos)} .neg{color:var(--neg)}
+/* списки */
+.item{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px;margin-bottom:8px;display:flex;gap:12px;align-items:center;cursor:pointer}
+.item .date{min-width:58px;font-weight:700;color:var(--primary);font-size:18px}
+.item .date small{display:block;font-weight:400;color:var(--sub);font-size:12px}
+.item.todayi{border-color:var(--primary);background:var(--todayitem)}
+.fab{position:fixed;right:18px;bottom:calc(18px + env(safe-area-inset-bottom));width:58px;height:58px;border-radius:50%;border:0;background:var(--accent);color:#fff;font-size:30px;box-shadow:0 4px 12px rgba(0,0,0,.25);cursor:pointer;z-index:10}
+/* итоги */
+table.sum{border-collapse:collapse;background:var(--card);min-width:100%}
+.sum th{background:var(--head);color:var(--sub);font-size:12px;padding:6px;position:sticky;top:0;z-index:2}
+.sum td{padding:6px;text-align:center;border-bottom:1px solid var(--line)}
+.sum td.n{text-align:left;color:var(--primary-d);cursor:pointer;white-space:nowrap;position:sticky;left:0;background:var(--card)}
+.sum th.n{position:sticky;left:0;z-index:3}
+.grade{display:inline-block;min-width:32px;padding:3px 6px;border-radius:6px;color:#fff;font-weight:700}
+/* диалог */
+.modal{position:fixed;inset:0;background:rgba(0,0,0,.4);display:flex;align-items:center;justify-content:center;z-index:50;padding:8px}
+.dlg{background:var(--dlg);border-radius:12px;width:min(560px,100%);max-height:100%;display:flex;flex-direction:column;box-shadow:0 10px 30px rgba(0,0,0,.3)}
+.dlg .hd{padding:14px 16px 6px;display:flex;align-items:center;gap:8px}
+.dlg .hd .t{flex:1;text-align:center}
+.dlg .hd .t b{font-size:18px;display:block}
+.dlg .bd{padding:4px 16px 8px;overflow:auto}
+.dlg .ft{padding:8px 12px 12px;display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}
+.dlg label{display:block;color:var(--sub);font-size:13px;margin:10px 0 4px}
+.dlg input[type=text],.dlg textarea,.dlg input[type=date]{width:100%}
+.cat{color:var(--primary);font-weight:700;margin:12px 0 6px}
+.mk{border:0;border-radius:8px;padding:9px 12px;margin:0 6px 6px 0;background:var(--mk);cursor:pointer}
+.mk.on{background:var(--accent);color:#fff}
+.mk.on.bad{background:#E53935}
+.mk.on.warnc{background:#F9A825}
+.bar{height:6px;background:var(--bar);border-radius:3px;overflow:hidden;margin-top:3px}
+.bar i{display:block;height:100%;background:var(--accent)}
+#toast{position:fixed;left:50%;bottom:30px;transform:translateX(-50%);background:#323232;color:#fff;padding:10px 16px;border-radius:8px;z-index:99;display:none;max-width:90vw;text-align:center}
+@media (max-width:600px){
+  .grid .name{min-width:112px;max-width:132px;font-size:13px;padding:0 5px}
+  .toolbar .hint{display:none}
+  header h1{font-size:15px}
+}
+.mt{background:var(--alt);border:1px solid var(--line);border-radius:8px;padding:8px;margin-bottom:8px}
+.sum th[data-sort]{cursor:pointer;user-select:none}
+.sum th[data-sort]:hover{color:var(--text)}
+.sum th .arr{color:var(--accent)}
+.sum tr.risk td{background:var(--risk)}
+.sum td.d{font-size:12.5px;white-space:nowrap;border-left:1px solid var(--line)}
+.sum td.sub,.sum th.sub{background:var(--head);font-weight:700}
+.sum th small{display:block;font-weight:400}
+.plan{width:100%;border-collapse:collapse}
+.plan th{color:var(--sub);font-size:12px;text-align:left;padding:4px}
+.plan td{padding:4px;border-top:1px solid var(--line)}
+.plan input[type=text]{width:100%}
+.plan select{max-width:170px}
+.total{font-size:22px;font-weight:800;padding:10px 14px;border-radius:10px;margin:10px 0}
+.total.ok{background:var(--okbg);color:var(--pos)}
+.total.bad{background:var(--badbg);color:var(--neg)}
+.pay{border:1px solid var(--line);border-radius:14px;padding:5px 10px;background:var(--card);color:var(--sub);cursor:pointer;white-space:nowrap;font-size:13px}
+.pay.on{background:var(--okbg);color:var(--pos);border-color:transparent;font-weight:600}
+.grid thead th.notme{text-decoration:line-through;color:var(--sub)}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+.kpi{background:var(--alt);border:1px solid var(--line);border-radius:10px;padding:10px 12px}
+.kpi b{display:block;font-size:22px}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.seg button{border:0;background:var(--card);padding:8px 12px;cursor:pointer}
+.seg button.on{background:var(--accent);color:#fff}
+@media (max-width:600px){ .plan .hide-m{display:none} .plan select{max-width:110px} .plan td,.plan th{padding:3px 2px} .plan input.num{width:44px!important;padding:6px 2px} .plan td:first-child{min-width:120px} .plan .btn.sm{padding:5px 4px} }
+</style>
+</head>
+<body>
+<header>
+  <h1>📒 Журнал</h1>
+  <select id="groupSel" title="Класс / группа"></select>
+  <span id="sync" title="Синхронизация"></span>
+</header>
+<nav id="tabs">
+  <button data-tab="journal">Журнал</button>
+  <button data-tab="lessons">Уроки</button>
+  <button data-tab="students">Ученики</button>
+  <button data-tab="summary">Итоги</button>
+  <button data-tab="plan">План баллов</button>
+  <button data-tab="income">Доход</button>
+  <button data-tab="settings">Настройки</button>
+</nav>
+<main id="main"></main>
+<div id="toast"></div>
+
+<script>
+"use strict";
+// ================== Данные ==================
+const LS_KEY = "teacher-journal-db";
+const now = () => Date.now();
+const uid = () => Math.random().toString(36).slice(2, 10) + now().toString(36).slice(-4);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const fmt = v => { v = Math.round(v * 100) / 100; return Number.isInteger(v) ? String(v) : String(v).replace(".", ","); };
+const num = s => { const n = Number(String(s).trim().replace(",", ".")); return isNaN(n) ? null : n; };
+const todayIso = () => { const d = new Date(); return d.getFullYear() + "-" + String(d.getMonth()+1).padStart(2,"0") + "-" + String(d.getDate()).padStart(2,"0"); };
+const collator = new Intl.Collator("ru", {sensitivity: "base", numeric: true});
+const ruDate = (iso, opts) => new Date(iso + "T12:00:00").toLocaleDateString("ru-RU", opts);
+
+function defaultSettings() {
+  const mt = (id, name, short, category, points, extra = {}) => ({id, name, short, category, points, numeric: false, maxPoints: 0, absence: false, excused: false, ...extra});
+  return {
+    ts: 0, presenceAdded: true, extraRenamed: true, lessonPrice: 2000, groupPrices: {}, courseworkMax: 70, examMax: 30, presencePoints: 0,
+    categories: [
+      {id: "attendance", name: "Посещаемость", cap: 0},
+      {id: "classwork", name: "Работа на уроке", cap: 20},
+      {id: "homework", name: "Доп. задания", cap: 20},
+      {id: "tests", name: "Контрольные и модули", cap: 30},
+    ],
+    markTypes: [
+      mt("present", "Присутствовал", "✓", "attendance", 0, {presence: true}),
+      mt("abs_u", "Пропуск по неуважительной", "Н", "attendance", -1, {absence: true}),
+      mt("abs_e", "Пропуск по уважительной", "УП", "attendance", 0, {absence: true, excused: true}),
+      mt("late", "Опоздание", "ОП", "attendance", 0),
+      mt("board", "Работа у доски", "Д", "classwork", 3),
+      mt("desk", "Работа за партой", "П", "classwork", 1),
+      mt("bad", "Полное безобразие", "Б", "classwork", -3),
+      mt("hw_ok", "Доп. задание выполнено", "Доп", "homework", 2),
+      mt("hw_part", "Доп. задание частично", "Доп½", "homework", 1),
+      mt("hw_no", "Доп. задание не выполнено", "Доп0", "homework", 0),
+      mt("test", "Контрольная работа", "КР", "tests", 0, {numeric: true, maxPoints: 10}),
+      mt("module", "Модуль / рубежный контроль", "РК", "tests", 0, {numeric: true, maxPoints: 15}),
+    ],
+    gradeScale: [{min: 85, grade: "5"}, {min: 70, grade: "4"}, {min: 50, grade: "3"}, {min: 0, grade: "2"}],
+  };
+}
+const emptyDb = () => ({format: "teacher-journal", version: 1, settings: defaultSettings(), groups: {}});
+
+let db = loadLocal();
+ensureSettings();
+let ui = {tab: "journal", group: localStorage.getItem("tj-group") || "", quick: "", sumSort: {key: "name", dir: 1}, sumQ: "", sumDetail: ""};
+
+// Дополнения к старым данным. ts не меняем: у всех устройств результат одинаковый.
+function ensureSettings() {
+  const s = db.settings;
+  if (!s.presenceAdded) {
+    if (!s.markTypes.some(t => t.presence) && !s.markTypes.some(t => t.id === "present")) {
+      const i = Math.max(0, s.markTypes.findIndex(t => t.category === "attendance"));
+      s.markTypes.splice(i, 0, {id: "present", name: "Присутствовал", short: "✓", category: s.categories.some(c => c.id === "attendance") ? "attendance" : (s.categories[0]?.id || ""), points: 0, numeric: false, maxPoints: 0, absence: false, excused: false, presence: true});
+    }
+    s.presenceAdded = true;
+  }
+  // ДЗ → доп. задания (только если названия не меняли вручную)
+  if (!s.extraRenamed) {
+    const ren = {hw_ok: ["ДЗ выполнено", "ДЗ", "Доп. задание выполнено", "Доп"], hw_part: ["ДЗ выполнено частично", "ДЗ½", "Доп. задание частично", "Доп½"], hw_no: ["ДЗ не выполнено", "ДЗ0", "Доп. задание не выполнено", "Доп0"]};
+    for (const t of s.markTypes) { const r = ren[t.id]; if (r && t.name === r[0]) { t.name = r[2]; if (t.short === r[1]) t.short = r[3]; } }
+    const c = s.categories.find(c => c.id === "homework"); if (c && c.name === "Домашние задания") c.name = "Доп. задания";
+    for (const r of s.plan?.rows || []) if (r.name === "Домашние задания") r.name = "Доп. задания";
+    s.extraRenamed = true;
+  }
+  if (s.lessonPrice == null) s.lessonPrice = 2000;
+  s.groupPrices ||= {};
+}
+
+function loadLocal() {
+  try { const d = JSON.parse(localStorage.getItem(LS_KEY)); if (d && d.format === "teacher-journal") return d; } catch (e) {}
+  return emptyDb();
+}
+// JSON с ключами по алфавиту: одинаковые данные на разных устройствах дают одинаковый текст файла
+function stableJson(v) {
+  const sort = x => Array.isArray(x) ? x.map(sort) : x && typeof x === "object" ? Object.fromEntries(Object.keys(x).sort().map(k => [k, sort(x[k])])) : x;
+  return JSON.stringify(sort(v), null, 1);
+}
+function saveLocal() { try { localStorage.setItem(LS_KEY, JSON.stringify(db)); } catch (e) { toast("Не удалось сохранить в браузере: " + e.message); } }
+
+// Слияние: для каждого элемента побеждает более свежая правка (по ts)
+function newer(a, b) { return !a || (b && (b.ts || 0) > (a.ts || 0)); }
+function mergeMap(dst, src) {
+  let ch = false;
+  for (const k in src || {}) if (newer(dst[k], src[k])) { dst[k] = src[k]; ch = true; }
+  return ch;
+}
+function mergeDb(into, other) {
+  if (!other || other.format !== "teacher-journal") throw new Error("Это не файл журнала");
+  let ch = false;
+  if (newer(into.settings, other.settings)) { into.settings = other.settings; ch = true; }
+  for (const gid in other.groups || {}) {
+    const og = other.groups[gid];
+    let g = into.groups[gid];
+    if (!g) { into.groups[gid] = og; ch = true; continue; }
+    if ((og.ts || 0) > (g.ts || 0)) { g.name = og.name; g.deleted = og.deleted; g.ts = og.ts; ch = true; }
+    g.students ||= {}; g.lessons ||= {}; g.marks ||= {}; g.exam ||= {};
+    ch = mergeMap(g.students, og.students) || ch;
+    ch = mergeMap(g.lessons, og.lessons) || ch;
+    ch = mergeMap(g.exam, og.exam) || ch;
+    for (const lid in og.marks || {}) { g.marks[lid] ||= {}; ch = mergeMap(g.marks[lid], og.marks[lid]) || ch; }
+  }
+  if (into === db) ensureSettings();
+  return ch;
+}
+
+// ================== Доступ к данным ==================
+const S = () => db.settings;
+const groups = () => Object.values(db.groups).filter(g => !g.deleted).sort((a, b) => collator.compare(a.name, b.name));
+const G = () => { const g = db.groups[ui.group]; return g && !g.deleted ? g : null; };
+const students = g => Object.values(g.students).filter(s => !s.deleted).sort((a, b) => collator.compare(a.name, b.name));
+const lessons = g => Object.values(g.lessons).filter(l => !l.deleted).sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : (a.ts - b.ts));
+const typeOf = id => S().markTypes.find(t => t.id === id);
+// Оплата: цена урока = своя цена урока → цена группы → цена по умолчанию; byMe:false — вёл не я
+const groupPrice = gid => S().groupPrices?.[gid] ?? S().lessonPrice ?? 2000;
+const lessonPrice = (g, l) => l.price ?? groupPrice(g.id);
+const byMe = l => l.byMe !== false;
+const rub = v => Math.round(v).toLocaleString("ru-RU") + " ₽";
+const cellOf = (g, lid, sid) => (g.marks[lid] || {})[sid];
+function cellMarks(g, lid, sid) { const c = cellOf(g, lid, sid); return c ? c.m : []; }
+const isAtt = t => !!t && (t.absence || t.presence);
+function cellHasAtt(m) { return m.some(x => isAtt(typeOf(x.t))); }
+function cellText(m) {
+  if (m.length > 1) m = m.filter(x => !typeOf(x.t)?.presence);  // «✓» видно, только если других отметок нет
+  return m.map(x => { const t = typeOf(x.t); return t ? t.short + (t.numeric && x.v != null ? fmt(x.v) : "") : "?"; }).join(" "); }
+function cellPoints(m) { let s = 0; for (const x of m) { const t = typeOf(x.t); if (t) s += t.numeric ? (x.v || 0) : t.points; } return s; }
+function cellAbsence(m) { let r = 0; for (const x of m) { const t = typeOf(x.t); if (t && t.absence) r = Math.max(r, t.excused ? 1 : 2); } return r; }
+
+let saveTimer = null;
+function changed() { saveLocal(); clearTimeout(saveTimer); saveTimer = setTimeout(syncFile, ghOn() ? 2500 : 800); }
+// Отмена: каждое действие — пачка изменённых клеток с их прежним содержимым
+const undoStack = []; let undoBatch = null;
+function batch(label, fn) {
+  undoBatch = {gid: ui.group, label, ch: []};
+  try { fn(); } finally { if (undoBatch.ch.length) pushUndo(undoBatch); undoBatch = null; }
+}
+function pushUndo(b) { undoStack.push(b); if (undoStack.length > 100) undoStack.shift(); }
+function setCell(g, lid, sid, m) {
+  const prev = cellOf(g, lid, sid);
+  const rec = {lid, sid, m: prev ? prev.m : []};
+  if (undoBatch) { if (!undoBatch.ch.some(x => x.lid === lid && x.sid === sid)) undoBatch.ch.push(rec); }
+  else pushUndo({gid: g.id, label: "", ch: [rec]});
+  (g.marks[lid] ||= {})[sid] = {m, ts: now()}; changed();
+}
+function undo() {
+  const b = undoStack.pop(); if (!b) return toast("Отменять нечего");
+  const g = db.groups[b.gid]; if (!g) return;
+  for (const x of b.ch) (g.marks[x.lid] ||= {})[x.sid] = {m: x.m, ts: now()};
+  changed(); if (b.gid !== ui.group) { ui.group = b.gid; localStorage.setItem("tj-group", b.gid); }
+  render(); toast("Отменено" + (b.label ? ": " + b.label : "") + (b.ch.length > 1 ? " (" + b.ch.length + " отметок)" : ""));
+}
+document.addEventListener("keydown", e => {
+  if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === "z" || (e.ctrlKey && e.key.toLowerCase() === "я")) {
+    if (document.querySelector(".modal") || /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName || "")) return;
+    e.preventDefault(); undo();
+  }
+});
+function toggleMark(g, lid, sid, typeId) {
+  const t = typeOf(typeId); if (!t || t.numeric) return;
+  const cur = cellMarks(g, lid, sid); const had = cur.some(x => x.t === typeId);
+  // Присутствие и пропуски взаимоисключающие
+  const next = cur.filter(x => x.t !== typeId && !(isAtt(t) && isAtt(typeOf(x.t))));
+  if (!had) next.push({t: typeId});
+  setCell(g, lid, sid, next);
+}
+
+function summary(g, sid) {
+  const s = S(), today = todayIso(), raw = {};
+  let absU = 0, absE = 0, past = 0, attended = 0;
+  const presCat = s.categories[0]?.id;
+  for (const l of lessons(g)) {
+    const m = cellMarks(g, l.id, sid);
+    for (const x of m) { const t = typeOf(x.t); if (t) raw[t.category] = (raw[t.category] || 0) + (t.numeric ? (x.v || 0) : t.points); }
+    const a = cellAbsence(m); if (a === 2) absU++; if (a === 1) absE++;
+    if (l.date <= today) { past++; if (!a) attended++; if (!a && s.presencePoints && presCat) raw[presCat] = (raw[presCat] || 0) + s.presencePoints; }
+  }
+  let cw = 0; const cats = [];
+  for (const c of s.categories) {
+    const r = raw[c.id] || 0, v = c.cap > 0 ? Math.min(c.cap, r) : r;
+    cw += v; cats.push({...c, raw: r, value: v}); delete raw[c.id];
+  }
+  for (const k in raw) cw += raw[k];
+  const cwRaw = cw; cw = Math.max(0, Math.min(s.courseworkMax, cw));
+  const e = g.exam[sid]; const hasExam = e && e.v != null;
+  const exam = hasExam ? Math.min(e.v, s.examMax) : 0, total = cw + exam;
+  const scale = [...s.gradeScale].sort((a, b) => b.min - a.min);
+  const grade = (scale.find(x => total + 1e-9 >= x.min) || {}).grade || "";
+  return {cats, cw, cwRaw, exam, hasExam, total, grade, absU, absE, past, attended};
+}
+const gradeColor = g => ({"5": "#2E7D32", "4": "#558B2F", "3": "#EF6C00", "2": "#C62828"}[g] || "#455A64");
+const ptsCls = p => p > 0 ? "pos" : p < 0 ? "neg" : "";
+
+// ================== Файл синхронизации (папка Nextcloud) ==================
+const hasFS = "showOpenFilePicker" in window;
+let fileHandle = null, filePerm = "none", fileMtime = 0, lastSync = null, syncing = false;
+
+function idb() {
+  return new Promise((res, rej) => { const r = indexedDB.open("tj-handles", 1); r.onupgradeneeded = () => r.result.createObjectStore("h"); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+}
+async function idbGet(k) { const d = await idb(); return new Promise(r => { const q = d.transaction("h").objectStore("h").get(k); q.onsuccess = () => r(q.result); q.onerror = () => r(null); }); }
+async function idbSet(k, v) { const d = await idb(); return new Promise(r => { const t = d.transaction("h", "readwrite"); t.objectStore("h").put(v, k); t.oncomplete = () => r(); t.onerror = () => r(); }); }
+
+async function initFile() {
+  if (!hasFS) { renderSync(); return; }
+  try { fileHandle = await idbGet("file"); } catch (e) { fileHandle = null; }
+  if (fileHandle) { filePerm = await fileHandle.queryPermission({mode: "readwrite"}); if (filePerm === "granted") await syncFile(); }
+  renderSync();
+}
+const isReadOnly = e => e && (e.name === "NoModificationAllowedError" || /read-only|только для чтения/i.test(e.message || ""));
+let fileReadOnly = false, lastErr = "";
+
+async function connectFile(create) {
+  const types = [{description: "Журнал (JSON)", accept: {"application/json": [".json"]}}];
+  let h;
+  try {
+    h = create ? await showSaveFilePicker({suggestedName: "journal.json", types})
+               : (await showOpenFilePicker({types, multiple: false}))[0];
+  } catch (e) { return; }
+  // Сначала забираем данные из выбранного файла (читать можно всегда)
+  if (!create) {
+    try { const f = await h.getFile(); if (f.size > 0) { mergeDb(db, JSON.parse(await f.text())); saveLocal(); } }
+    catch (e) { toast("Не удалось прочитать файл: " + e.message); return; }
+  }
+  // Проверяем, можно ли в него писать. Файлы, открытые через «Открыть» на Android
+  // (особенно из Nextcloud), часто выдаются только для чтения — тогда сразу предлагаем «Сохранить как».
+  let writable = true;
+  try { const w = await h.createWritable({keepExistingData: true}); await w.abort(); }
+  catch (e) { if (isReadOnly(e)) writable = false; }
+  if (!writable) {
+    toast("Этот файл открыт только для чтения. Выберите тот же файл для сохранения и подтвердите замену.");
+    try { h = await showSaveFilePicker({suggestedName: h.name || "journal.json", types}); }
+    catch (e) { fileHandle = h; fileReadOnly = true; filePerm = "granted"; render(); idbSet("file", h).catch(() => {}); return; }
+  }
+  fileHandle = h; fileReadOnly = false; lastErr = "";
+  await idbSet("file", fileHandle);
+  filePerm = "granted"; fileMtime = 0;
+  await syncFile(true);
+  render();
+}
+// Файл оказался только для чтения: выбрать место для записи (данные из него уже объединены)
+async function fixReadOnly() {
+  const types = [{description: "Журнал (JSON)", accept: {"application/json": [".json"]}}];
+  try {
+    const h = await showSaveFilePicker({suggestedName: (fileHandle && fileHandle.name) || "journal.json", types});
+    fileHandle = h; fileReadOnly = false; lastErr = ""; filePerm = "granted"; fileMtime = 0;
+    await idbSet("file", h);
+    await syncFile(true);
+  } catch (e) {}
+  render();
+}
+async function grantFile() {
+  if (!fileHandle) return;
+  filePerm = await fileHandle.requestPermission({mode: "readwrite"});
+  if (filePerm === "granted") await syncFile(true);
+  render();
+}
+// Прочитать файл → объединить с тем, что в браузере → записать обратно
+async function syncFile(force) {
+  if (ghOn()) return ghSync();
+  if (!fileHandle || filePerm !== "granted" || syncing) { renderSync(); return; }
+  syncing = true;
+  try {
+    const f = await fileHandle.getFile();
+    if (f.size > 0 && (force || f.lastModified !== fileMtime)) {
+      const other = JSON.parse(await f.text());
+      if (mergeDb(db, other)) { saveLocal(); render(); }
+    }
+    const out = stableJson(db);
+    if (f.size === 0 || out !== await (await fileHandle.getFile()).text()) {
+      const w = await fileHandle.createWritable(); await w.write(out); await w.close();
+    }
+    fileMtime = (await fileHandle.getFile()).lastModified;
+    lastSync = new Date(); fileReadOnly = false; lastErr = "";
+  } catch (e) {
+    if (e.name === "NotAllowedError") filePerm = "prompt";
+    if (isReadOnly(e)) {
+      if (!fileReadOnly) toast("Файл открыт только для чтения. Нажмите жёлтую плашку вверху, чтобы выбрать место для сохранения. Данные не потеряны — они сохранены в браузере.");
+      fileReadOnly = true;
+    } else if (e.message !== lastErr) {
+      toast("Ошибка синхронизации с файлом: " + e.message);
+    }
+    lastErr = e.message;
+  } finally { syncing = false; renderSync(); }
+}
+function renderSync() {
+  const el = document.getElementById("sync");
+  el.className = "";
+  const hm = d => d.toLocaleTimeString("ru-RU", {hour: "2-digit", minute: "2-digit"});
+  if (ghOn()) {
+    if (ghState.err) { el.textContent = "⚠ Ошибка синхронизации — нажмите"; el.className = "warn"; return; }
+    if (ghState.busy) { el.textContent = "↻ GitHub…"; return; }
+    if (ghState.offline) { el.textContent = "⚡ Нет связи, сохранено на устройстве"; return; }
+    el.textContent = "✓ GitHub" + (ghState.last ? " · " + hm(ghState.last) : ""); return;
+  }
+  if (!hasFS) { el.textContent = "Данные в браузере"; return; }
+  if (!fileHandle) { el.textContent = "⚠ Файл не подключён"; el.className = "warn"; return; }
+  if (filePerm !== "granted") { el.textContent = "⚠ Нажмите, чтобы открыть файл"; el.className = "warn"; return; }
+  if (fileReadOnly) { el.textContent = "⚠ Файл только для чтения — нажмите"; el.className = "warn"; return; }
+  el.textContent = "✓ " + fileHandle.name + (lastSync ? " · " + lastSync.toLocaleTimeString("ru-RU", {hour: "2-digit", minute: "2-digit"}) : "");
+}
+document.getElementById("sync").onclick = () => { if (ghOn()) { if (ghState.err) { ui.tab = "settings"; render(); } ghState.err = ""; ghSync(); return; } if (fileHandle && fileReadOnly) fixReadOnly(); else if (fileHandle && filePerm !== "granted") grantFile(); else if (fileHandle) syncFile(true); else { ui.tab = "settings"; render(); } };
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") syncFile();
+  else { lockIncome(); if (fileHandle || ghOn()) { clearTimeout(saveTimer); syncFile(); } }
+});
+setInterval(() => { if (document.visibilityState === "visible") syncFile(); }, 20000);
+
+
+// ================== Синхронизация через GitHub ==================
+// Данные — journal.json в приватном репозитории. Ключ хранится только в этом браузере, в данные журнала не попадает.
+const GH_KEY = "tj-github";
+let gh = (() => { try { return JSON.parse(localStorage.getItem(GH_KEY)) || null; } catch (e) { return null; } })();
+const ghState = {busy: false, again: false, last: null, err: "", offline: false};
+const ghOn = () => !!(gh && gh.repo && gh.token);
+function ghSave() { try { if (gh) localStorage.setItem(GH_KEY, JSON.stringify(gh)); else localStorage.removeItem(GH_KEY); } catch (e) {} }
+function b64enc(str) { const b = new TextEncoder().encode(str); let s = ""; for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode.apply(null, b.subarray(i, i + 0x8000)); return btoa(s); }
+function b64dec(b64) { const s = atob(b64.replace(/\s/g, "")); const b = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) b[i] = s.charCodeAt(i); return new TextDecoder().decode(b); }
+function ghFetch(opts = {}) {
+  const path = (gh.path || "journal.json").split("/").map(encodeURIComponent).join("/");
+  return fetch(`https://api.github.com/repos/${gh.repo}/contents/${path}`, {method: opts.method || "GET", body: opts.body, cache: "no-store",
+    headers: {Authorization: "Bearer " + gh.token, Accept: opts.raw ? "application/vnd.github.raw+json" : "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"}});
+}
+async function ghError(r) {
+  let msg = ""; try { msg = (await r.json()).message || ""; } catch (e) {}
+  const e = new Error(
+    r.status === 401 ? "GitHub не принял ключ доступа: он неверный или истёк. Создайте новый и вставьте в «Настройках»." :
+    r.status === 403 && /rate limit/i.test(msg) ? "GitHub временно ограничил число запросов, попробую позже." :
+    r.status === 403 ? "У ключа нет права на запись. При создании ключа включите Contents: Read and write." :
+    r.status === 404 ? "Репозиторий " + gh.repo + " не найден, или ключ не даёт к нему доступа." :
+    "GitHub ответил ошибкой " + r.status + (msg ? ": " + msg : ""));
+  e.status = r.status; return e;
+}
+const deviceName = () => /Android|iPhone|Mobile/i.test(navigator.userAgent) ? "телефон" : "компьютер";
+// Забрать файл из репозитория → объединить → записать обратно, если что-то поменялось
+async function ghSync() {
+  if (!ghOn()) return;
+  if (ghState.busy) { ghState.again = true; return; }
+  ghState.busy = true; renderSync();
+  try {
+    for (let attempt = 0; ; attempt++) {
+      let sha, remote = null;
+      const r = await ghFetch();
+      if (r.status === 200) {
+        const j = await r.json(); sha = j.sha;
+        if (j.encoding === "base64" && j.content) remote = b64dec(j.content);
+        else { const r2 = await ghFetch({raw: true}); if (!r2.ok) throw await ghError(r2); remote = await r2.text(); }
+        if (remote.trim() && mergeDb(db, JSON.parse(remote))) { saveLocal(); render(); }
+      } else if (r.status !== 404) throw await ghError(r);
+      const out = stableJson(db);
+      if (remote === out) break;
+      const body = {message: "Журнал: " + deviceName() + ", " + new Date().toLocaleString("ru-RU"), content: b64enc(out)};
+      if (sha) body.sha = sha;
+      const p = await ghFetch({method: "PUT", body: JSON.stringify(body)});
+      if (p.ok) break;
+      // файл успел измениться с другого устройства — забираем ещё раз и объединяем
+      if ((p.status === 409 || p.status === 422) && attempt < 3) continue;
+      throw await ghError(p);
+    }
+    ghState.last = new Date(); ghState.err = ""; ghState.offline = false;
+  } catch (e) {
+    if (e instanceof TypeError || !navigator.onLine) ghState.offline = true;   // нет интернета: данные остаются на устройстве
+    else { if (e.message !== ghState.err) toast(e.message); ghState.err = e.message; }
+  } finally {
+    ghState.busy = false; renderSync();
+    if (ghState.again) { ghState.again = false; setTimeout(ghSync, 300); }
+  }
+}
+addEventListener("online", () => { if (ghOn()) ghSync(); });
+
+// Резервный путь без доступа к файлам: скачать / загрузить с объединением
+function downloadJson() {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([stableJson(db)], {type: "application/json"}));
+  a.download = "journal.json"; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+function importJson(file) {
+  file.text().then(t => { const ch = mergeDb(db, JSON.parse(t)); saveLocal(); render(); toast(ch ? "Данные объединены" : "Новых изменений в файле нет"); syncFile(); })
+    .catch(e => toast("Не удалось прочитать файл: " + e.message));
+}
+
+
+// ================== PIN на «Доход» ==================
+// Прячет суммы от чужих глаз на экране. Это не шифрование: цены лежат в данных журнала.
+let incomeUnlocked = false;
+const pinSet = () => !!S().incomePin?.hash;
+const moneyHidden = () => pinSet() && !incomeUnlocked;
+async function pinHash(pin, salt) {
+  const txt = salt + ":" + pin;
+  if (crypto.subtle) { const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(txt)); return [...new Uint8Array(d)].map(b => b.toString(16).padStart(2, "0")).join(""); }
+  let h = 2166136261; for (let k = 0; k < 2000; k++) for (let i = 0; i < txt.length; i++) h = Math.imul(h ^ txt.charCodeAt(i), 16777619) >>> 0;
+  return "f" + h.toString(16);
+}
+function lockIncome() {
+  if (!pinSet() || !incomeUnlocked) return;
+  incomeUnlocked = false;
+  if (ui.tab === "income") ui.tab = "journal";
+  render();
+}
+function pinDlg(title, hint, cb) {
+  modal(`<div class="hd"><div class="t"><b>${esc(title)}</b></div></div><div class="bd">${hint ? `<div class="hint">${esc(hint)}</div>` : ""}
+    <input type="password" id="pin" inputmode="numeric" autocomplete="off" style="width:100%;font-size:22px;text-align:center;letter-spacing:6px;margin-top:8px"><div class="hint" id="perr" style="color:var(--neg)"></div></div>
+    <div class="ft"><button class="btn flat" data-close>Отмена</button><button class="btn pri" id="ok">Готово</button></div>`,
+  (m, close) => {
+    const i = m.querySelector("#pin"); i.focus();
+    const ok = async () => { const r = await cb(i.value.trim()); if (r === true) close(); else { m.querySelector("#perr").textContent = r || ""; i.select(); } };
+    m.querySelector("#ok").onclick = ok; i.onkeydown = e => { if (e.key === "Enter") ok(); };
+  });
+}
+let pinFails = 0;
+function unlockIncome(then) {
+  if (!pinSet()) { incomeUnlocked = true; then && then(); return; }
+  pinDlg("Введите PIN", "", async v => {
+    if (pinFails >= 5) return "Слишком много попыток. Подождите минуту.";
+    if (await pinHash(v, S().incomePin.salt) === S().incomePin.hash) { pinFails = 0; incomeUnlocked = true; then && then(); return true; }
+    if (++pinFails >= 5) setTimeout(() => pinFails = 0, 60000);
+    return "Неверный PIN";
+  });
+}
+function setPinFlow() {
+  pinDlg(pinSet() ? "Новый PIN" : "Придумайте PIN", "4–8 цифр. Его будут спрашивать при открытии «Дохода» на всех устройствах.", async v => {
+    if (!/^\d{4,8}$/.test(v)) return "Нужно от 4 до 8 цифр";
+    setTimeout(() => pinDlg("Повторите PIN", "", async v2 => {
+      if (v2 !== v) return "Не совпадает";
+      const salt = uid();
+      S().incomePin = {salt, hash: await pinHash(v, salt)}; S().ts = now(); changed();
+      incomeUnlocked = true; toast("PIN установлен. Вкладка «Доход» скрыта, открыть её — в «Настройках»."); render(); return true;
+    }), 0);
+    return true;
+  });
+}
+
+// ================== Интерфейс ==================
+const main = document.getElementById("main");
+function toast(t) { const el = document.getElementById("toast"); el.textContent = t; el.style.display = "block"; clearTimeout(toast.t); toast.t = setTimeout(() => el.style.display = "none", 3500); }
+function h(html) { const d = document.createElement("div"); d.innerHTML = html.trim(); return d.firstElementChild; }
+
+function modal(html, onReady) {
+  const m = h(`<div class="modal"><div class="dlg">${html}</div></div>`);
+  m.addEventListener("mousedown", e => { if (e.target === m) m.remove(); });
+  document.body.appendChild(m);
+  const close = () => m.remove();
+  m.querySelectorAll("[data-close]").forEach(b => b.onclick = close);
+  onReady && onReady(m, close);
+  return m;
+}
+function ask(title, label, value, cb, multiline) {
+  modal(`<div class="hd"><div class="t"><b>${esc(title)}</b></div></div>
+    <div class="bd">${label ? `<div class="hint">${esc(label)}</div>` : ""}
+    ${multiline ? `<textarea rows="8" id="inp">${esc(value)}</textarea>` : `<input type="text" id="inp" value="${esc(value)}">`}</div>
+    <div class="ft"><button class="btn flat" data-close>Отмена</button><button class="btn pri" id="ok">Готово</button></div>`,
+    (m, close) => { const i = m.querySelector("#inp"); i.focus(); if (!multiline) i.select();
+      const ok = () => { cb(i.value); close(); };
+      m.querySelector("#ok").onclick = ok; if (!multiline) i.onkeydown = e => { if (e.key === "Enter") ok(); }; });
+}
+function confirmDlg(title, text, cb) {
+  modal(`<div class="hd"><div class="t"><b>${esc(title)}</b></div></div><div class="bd">${esc(text)}</div>
+    <div class="ft"><button class="btn flat" data-close>Нет</button><button class="btn dang" id="ok">Да</button></div>`,
+    (m, close) => m.querySelector("#ok").onclick = () => { cb(); close(); });
+}
+
+function renderGroups() {
+  const sel = document.getElementById("groupSel");
+  const gs = groups();
+  if (!G() && gs.length) ui.group = gs[0].id;
+  sel.innerHTML = gs.map(g => `<option value="${g.id}" ${g.id === ui.group ? "selected" : ""}>${esc(g.name)}</option>`).join("")
+    + `<option value="__new">＋ Новая группа…</option>`;
+  if (!gs.length) sel.value = "__new";
+}
+document.getElementById("groupSel").onchange = e => {
+  if (e.target.value === "__new") { newGroupDlg(); renderGroups(); return; }
+  ui.group = e.target.value; localStorage.setItem("tj-group", ui.group); render();
+};
+function newGroupDlg(copyFrom) {
+  const gs = groups();
+  modal(`<div class="hd"><div class="t"><b>Новая группа</b></div></div><div class="bd">
+    <label>Название (например, «9Б — алгебра, 1 семестр»)</label><input type="text" id="nm">
+    <label>Скопировать учеников из</label><select id="cp" style="width:100%"><option value="">— не копировать —</option>
+    ${gs.map(g => `<option value="${g.id}" ${g.id === copyFrom ? "selected" : ""}>${esc(g.name)}</option>`).join("")}</select></div>
+    <div class="ft"><button class="btn flat" data-close>Отмена</button><button class="btn pri" id="ok">Создать</button></div>`,
+  (m, close) => {
+    m.querySelector("#nm").focus();
+    m.querySelector("#ok").onclick = () => {
+      const g = {id: uid(), name: m.querySelector("#nm").value.trim() || "Новая группа", ts: now(), students: {}, lessons: {}, marks: {}, exam: {}};
+      const src = db.groups[m.querySelector("#cp").value];
+      if (src) for (const s of students(src)) { const id = uid(); g.students[id] = {id, name: s.name, note: s.note || "", ts: now()}; }
+      db.groups[g.id] = g; ui.group = g.id; localStorage.setItem("tj-group", g.id);
+      changed(); close(); ui.tab = src ? "journal" : "students"; render();
+    };
+  });
+}
+
+function render() {
+  renderGroups(); renderSync();
+  if (ui.tab === "income" && moneyHidden()) ui.tab = "settings";
+  document.querySelectorAll("#tabs button").forEach(b => b.classList.toggle("on", b.dataset.tab === ui.tab));
+  document.querySelector('#tabs [data-tab="income"]').hidden = moneyHidden();
+  const g = G();
+  if (!g && !["settings", "plan", "income"].includes(ui.tab)) {
+    main.innerHTML = `<div class="empty"><b>Пока нет ни одной группы</b>Создайте класс или группу, добавьте учеников и начинайте отмечать уроки.<br><br>
+      <button class="btn pri" id="ng">Создать группу</button>
+      ${hasFS && !fileHandle ? `<br><br><span class="hint">Если журнал уже ведётся на другом устройстве — подключите его файл во вкладке «Настройки».</span>` : ""}</div>`;
+    main.querySelector("#ng").onclick = () => newGroupDlg();
+    return;
+  }
+  ({journal: renderJournal, lessons: renderLessons, students: renderStudents, summary: renderSummary, plan: renderPlan, income: renderIncome, settings: renderSettings})[ui.tab](g);
+}
+document.querySelectorAll("#tabs button").forEach(b => b.onclick = () => {
+  if (ui.tab === "income" && b.dataset.tab !== "income" && pinSet()) incomeUnlocked = false;   // ушли из «Дохода» — снова закрыт
+  ui.tab = b.dataset.tab; render();
+});
+
+// ---------- Журнал ----------
+function renderJournal(g) {
+  const st = students(g), ls = lessons(g), today = todayIso();
+  const quickOpts = S().markTypes.filter(t => !t.numeric).map(t => `<option value="${t.id}" ${ui.quick === t.id ? "selected" : ""}>${esc(t.short)} — ${esc(t.name)}</option>`).join("");
+  const bar = `<div class="toolbar"><span class="hint">Отметка по касанию:</span>
+    <select id="quick" class="grow" style="max-width:340px;${ui.quick ? "background:var(--quick)" : ""}"><option value="">Подробный ввод</option>${quickOpts}</select>
+    <button class="btn" id="undo" title="Отменить последнее действие (Ctrl+Z)" ${undoStack.length ? "" : "disabled"}>↶</button>
+    <button class="btn" id="pick" title="Кого спросить? Случайный ученик, чаще — те, кого спрашивали реже">🎲</button>
+    <button class="btn pri" id="addL">＋ Урок</button></div>`;
+  if (!st.length || !ls.length) {
+    main.innerHTML = bar + `<div class="empty"><b>${!st.length ? "В группе пока нет учеников" : "Уроков пока нет"}</b>
+      ${!st.length ? "Добавьте список класса во вкладке «Ученики»." : "Добавьте урок — он станет столбцом журнала."}<br><br>
+      <button class="btn pri" id="go">${!st.length ? "Перейти к ученикам" : "Добавить урок"}</button></div>`;
+    main.querySelector("#go").onclick = () => { if (!st.length) { ui.tab = "students"; render(); } else lessonDlg(g); };
+  } else {
+    const totals = Object.fromEntries(st.map(s => [s.id, summary(g, s.id)]));
+    let html = `<div class="gridwrap" id="gw"><table class="grid"><thead><tr><th class="name">Ученик · баллы</th>`;
+    for (const l of ls) html += `<th data-l="${l.id}" class="${l.date === today ? "today" : l.date > today ? "future" : ""} ${byMe(l) ? "" : "notme"}" title="${l.date === today ? "Сегодня. " : l.date > today ? "Будущий урок. " : ""}${byMe(l) ? "" : "Вёл не я. "}${esc(l.topic)}\nНажмите — меню урока (отметить всех)">${ruDate(l.date, {day: "2-digit", month: "2-digit"})}<small>${esc(l.topic || ruDate(l.date, {weekday: "short"}))}</small></th>`;
+    html += `</tr></thead><tbody>`;
+    for (const s of st) {
+      const t = totals[s.id];
+      html += `<tr><th class="name" data-s="${s.id}">${esc(s.name)}<span class="tot" style="color:${gradeColor(t.grade)}">${fmt(t.total)}</span></th>`;
+      for (const l of ls) html += cellHtml(g, l, s, today);
+      html += `</tr>`;
+    }
+    main.innerHTML = bar + html + `</tbody></table></div>`;
+    const gw = main.querySelector("#gw");
+    // прокрутка к текущему уроку
+    let idx = ls.length - 1;
+    for (let k = 0; k < ls.length; k++) if (ls[k].date <= today) idx = Math.min(k + 1, ls.length - 1);
+    const th = gw.querySelectorAll("thead th")[idx + 1];
+    if (th) gw.scrollLeft = Math.max(0, th.offsetLeft + th.offsetWidth - gw.clientWidth);
+    gw.onclick = e => {
+      const c = e.target.closest("td.c"); const hd = e.target.closest("thead th[data-l]"); const nm = e.target.closest("th[data-s]");
+      if (c) { if (ui.quick) { toggleMark(g, c.dataset.l, c.dataset.s, ui.quick); refreshCell(g, c); } else markDlg(g, c.dataset.s, c.dataset.l); }
+      else if (hd) lessonMenu(g, hd.dataset.l);
+      else if (nm) studentCard(g, nm.dataset.s);
+    };
+    let pressT; gw.addEventListener("touchstart", e => { const c = e.target.closest("td.c"); if (c) pressT = setTimeout(() => { pressT = "done"; markDlg(g, c.dataset.s, c.dataset.l); }, 550); }, {passive: true});
+    gw.addEventListener("touchend", e => { if (pressT === "done") e.preventDefault(); clearTimeout(pressT); pressT = null; });
+    gw.addEventListener("touchmove", () => { clearTimeout(pressT); }, {passive: true});
+    gw.addEventListener("contextmenu", e => { const c = e.target.closest("td.c"); if (c) { e.preventDefault(); markDlg(g, c.dataset.s, c.dataset.l); } });
+  }
+  main.querySelector("#quick").onchange = e => { ui.quick = e.target.value; render(); };
+  main.querySelector("#addL").onclick = () => lessonDlg(g);
+  main.querySelector("#undo").onclick = undo;
+  main.querySelector("#pick").onclick = () => pickStudent(g);
+}
+function cellHtml(g, l, s, today) {
+  const m = cellMarks(g, l.id, s.id), a = cellAbsence(m), p = cellPoints(m);
+  const onlyPres = m.length === 1 && typeOf(m[0].t)?.presence;
+  const cls = ["c", a === 2 ? "abs" : a === 1 ? "exc" : "", l.date === today ? "today" : "", onlyPres ? "pres" : a ? "" : ptsCls(p)].join(" ");
+  return `<td class="${cls}" data-l="${l.id}" data-s="${s.id}">${esc(cellText(m))}</td>`;
+}
+function refreshCell(g, td) {
+  const l = g.lessons[td.dataset.l], s = g.students[td.dataset.s];
+  td.outerHTML = cellHtml(g, l, s, todayIso());
+  const t = summary(g, s.id), tot = main.querySelector(`th[data-s="${s.id}"] .tot`);
+  if (tot) { tot.textContent = fmt(t.total); tot.style.color = gradeColor(t.grade); }
+  const ub = main.querySelector("#undo"); if (ub) ub.disabled = !undoStack.length;
+}
+
+function markDlg(g, sid, lid) {
+  const st = students(g);
+  let i = st.findIndex(s => s.id === sid);
+  const m = modal(`<div class="hd"><button class="btn flat" id="prev">▲</button><div class="t" id="ttl"></div><button class="btn flat" id="next">▼</button></div>
+    <div class="bd" id="bd"></div><div class="ft"><button class="btn flat" id="clr">Очистить</button><button class="btn pri" data-close>Готово</button></div>`);
+  const commitNums = () => m.querySelectorAll("input[data-t]").forEach(inp => {
+    const cur = cellMarks(g, lid, st[i].id); const v = num(inp.value); const t = inp.dataset.t;
+    const old = cur.find(x => x.t === t);
+    if ((old ? old.v : null) === (inp.value.trim() === "" ? null : v)) return;
+    const next = cur.filter(x => x.t !== t); if (inp.value.trim() !== "" && v != null) next.push({t, v});
+    setCell(g, lid, st[i].id, next);
+  });
+  const draw = () => {
+    const s = st[i], l = g.lessons[lid], cur = cellMarks(g, lid, s.id);
+    m.querySelector("#ttl").innerHTML = `<b>${esc(s.name)}</b><span class="hint">${ruDate(l.date, {day: "numeric", month: "long", weekday: "long"})}${l.topic ? " · " + esc(l.topic) : ""}</span>`;
+    m.querySelector("#prev").disabled = i === 0; m.querySelector("#next").disabled = i === st.length - 1;
+    let html = "";
+    for (const c of S().categories) {
+      const ts = S().markTypes.filter(t => t.category === c.id); if (!ts.length) continue;
+      html += `<div class="cat">${esc(c.name)}</div><div>`;
+      for (const t of ts.filter(t => !t.numeric)) {
+        const on = cur.some(x => x.t === t.id), cls = t.points < 0 || (t.absence && !t.excused) ? "bad" : t.absence ? "warnc" : "";
+        html += `<button class="mk ${on ? "on" : ""} ${cls}" data-k="${t.id}"><b>${esc(t.short)}</b> ${esc(t.name)} (${t.points > 0 ? "+" : ""}${fmt(t.points)})</button>`;
+      }
+      html += `</div>`;
+      for (const t of ts.filter(t => t.numeric)) {
+        const x = cur.find(x => x.t === t.id);
+        html += `<div class="row" style="margin:6px 0"><span class="grow"><b>${esc(t.short)}</b> ${esc(t.name)}</span>
+          <input class="num" inputmode="decimal" data-t="${t.id}" value="${x ? fmt(x.v) : ""}" placeholder="—"><span class="hint" style="width:50px">${t.maxPoints ? "из " + fmt(t.maxPoints) : ""}</span></div>`;
+      }
+    }
+    const bd = m.querySelector("#bd"); bd.innerHTML = html;
+    bd.querySelectorAll(".mk").forEach(b => b.onclick = () => { toggleMark(g, lid, st[i].id, b.dataset.k); draw(); });
+    bd.querySelectorAll("input[data-t]").forEach(inp => inp.onchange = commitNums);
+  };
+  m.querySelector("#prev").onclick = () => { commitNums(); i--; draw(); };
+  m.querySelector("#next").onclick = () => { commitNums(); i++; draw(); };
+  m.querySelector("#clr").onclick = () => { setCell(g, lid, st[i].id, []); draw(); };
+  const origRemove = m.remove.bind(m);
+  m.remove = () => { commitNums(); origRemove(); render(); };
+  draw();
+}
+
+function lessonMenu(g, lid) {
+  const l = g.lessons[lid], st = students(g);
+  const nt = S().markTypes.filter(t => !t.numeric), att = nt.filter(isAtt), other = nt.filter(t => !isAtt(t));
+  const nums = S().markTypes.filter(t => t.numeric), pres = att.find(t => t.presence);
+  const noAtt = st.filter(s => !cellHasAtt(cellMarks(g, lid, s.id))).length;
+  const present = st.filter(s => !cellAbsence(cellMarks(g, lid, s.id)));
+  const btn = t => `<button class="mk" data-k="${t.id}"><b>${esc(t.short)}</b> ${esc(t.name)}</button>`;
+  modal(`<div class="hd"><div class="t"><b>${ruDate(l.date, {day: "numeric", month: "long", weekday: "short"})}</b><span class="hint">${esc(l.topic)}</span></div></div>
+    <div class="bd"><button class="btn" id="ed" style="width:100%">Изменить урок (тема, задание, дата, оплата)</button>
+    <label style="margin-top:10px;color:var(--text);font-size:15px"><input type="checkbox" id="me" ${byMe(l) ? "checked" : ""}> Провёл я${moneyHidden() ? "" : " — " + rub(lessonPrice(g, l))}</label>
+    ${pres ? `<button class="btn pri" id="allPres" style="width:100%;margin-top:10px" ${noAtt ? "" : "disabled"}>✓ Все остальные присутствовали (${noAtt})</button>
+      <div class="hint">Поставит «${esc(pres.short)}» всем, у кого ещё нет отметки о посещении. Сначала отметьте Н и УП, потом нажмите эту кнопку.</div>` : ""}
+    <div class="cat">Посещаемость — всем без отметки о посещении (${noAtt}):</div>${att.map(btn).join("")}
+    <div class="cat">Всем присутствующим, у кого её ещё нет (${present.length}):</div>${other.map(btn).join("")}
+    ${nums.length ? `<div class="cat">Баллы списком:</div>${nums.map(t => `<button class="mk" data-n="${t.id}"><b>${esc(t.short)}</b> ввести баллы ${esc(t.name.toLowerCase())}</button>`).join("")}` : ""}
+    <div class="cat">Снять у всех:</div><select id="rmT" style="width:60%"><option value="">— выберите отметку —</option>${S().markTypes.map(t => `<option value="${t.id}">${esc(t.short)} — ${esc(t.name)}</option>`).join("")}</select>
+    <button class="btn" id="rm">Снять</button>
+    <div style="margin-top:10px"><button class="btn dang" id="clr">Очистить все отметки урока</button></div></div>
+    <div class="ft"><button class="btn flat" data-close>Закрыть</button></div>`,
+  (m, close) => {
+    const done = n => { close(); render(); toast(n ? "Отмечено: " + n + " (отменить — ↶)" : "Все уже отмечены"); };
+    m.querySelector("#ed").onclick = () => { close(); lessonDlg(g, lid); };
+    m.querySelector("#me").onchange = e => { if (e.target.checked) delete l.byMe; else l.byMe = false; l.ts = now(); changed(); render(); };
+    const bulk = typeId => {
+      const t = typeOf(typeId); let n = 0;
+      batch(t.name, () => { for (const s of st) {
+        const cur = cellMarks(g, lid, s.id);
+        if (cur.some(x => x.t === typeId)) continue;
+        if (isAtt(t) ? cellHasAtt(cur) : cellAbsence(cur)) continue;
+        toggleMark(g, lid, s.id, typeId); n++;
+      } });
+      done(n);
+    };
+    if (pres) m.querySelector("#allPres").onclick = () => bulk(pres.id);
+    m.querySelectorAll(".mk[data-k]").forEach(b => b.onclick = () => bulk(b.dataset.k));
+    m.querySelectorAll(".mk[data-n]").forEach(b => b.onclick = () => { close(); numListDlg(g, lid, b.dataset.n); });
+    m.querySelector("#rm").onclick = () => {
+      const id = m.querySelector("#rmT").value; if (!id) return; let n = 0;
+      batch("снять " + typeOf(id).short, () => { for (const s of st) { const cur = cellMarks(g, lid, s.id); if (cur.some(x => x.t === id)) { setCell(g, lid, s.id, cur.filter(x => x.t !== id)); n++; } } });
+      close(); render(); toast("Снято: " + n);
+    };
+    m.querySelector("#clr").onclick = () => confirmDlg("Очистить урок?", "Все отметки за этот урок будут сняты. Это можно отменить кнопкой ↶.", () => {
+      batch("очистка урока", () => { for (const s of st) if (cellMarks(g, lid, s.id).length) setCell(g, lid, s.id, []); });
+      close(); render();
+    });
+  });
+}
+// Баллы за контрольную всем ученикам одним списком
+function numListDlg(g, lid, typeId) {
+  const t = typeOf(typeId), l = g.lessons[lid], st = students(g);
+  modal(`<div class="hd"><div class="t"><b>${esc(t.name)}</b><span class="hint">${ruDate(l.date, {day: "numeric", month: "long"})}${t.maxPoints ? " · максимум " + fmt(t.maxPoints) : ""}</span></div></div>
+    <div class="bd">${st.map(s => { const cur = cellMarks(g, lid, s.id), x = cur.find(y => y.t === typeId), a = cellAbsence(cur);
+      return `<div class="row" style="margin:4px 0"><span class="grow" style="${a ? "color:var(--sub)" : ""}">${esc(s.name)}${a ? " (отсутствовал)" : ""}</span>
+      <input class="num" inputmode="decimal" data-s="${s.id}" value="${x && x.v != null ? fmt(x.v) : ""}" placeholder="—"></div>`; }).join("")}
+    <p class="hint">Enter — к следующему ученику. Пустое поле — без оценки.</p></div>
+    <div class="ft"><button class="btn flat" data-close>Отмена</button><button class="btn pri" id="ok">Сохранить</button></div>`,
+  (m, close) => {
+    const ins = [...m.querySelectorAll("input[data-s]")];
+    ins.forEach((inp, k) => inp.onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); (ins[k + 1] || m.querySelector("#ok")).focus(); } });
+    ins[0]?.focus();
+    m.querySelector("#ok").onclick = () => {
+      let bad = 0;
+      batch(t.name + " списком", () => { for (const inp of ins) {
+        const sid = inp.dataset.s, cur = cellMarks(g, lid, sid), old = cur.find(x => x.t === typeId);
+        const txt = inp.value.trim(), v = txt === "" ? null : num(txt);
+        if (txt !== "" && v == null) { bad++; continue; }
+        if ((old ? old.v ?? null : null) === v) continue;
+        const next = cur.filter(x => x.t !== typeId); if (v != null) next.push({t: typeId, v});
+        setCell(g, lid, sid, next);
+      } });
+      close(); render(); if (bad) toast("Не распознано чисел: " + bad);
+    };
+  });
+}
+// Кого спросить: случайный присутствующий, вероятнее — тот, у кого меньше отметок за работу на уроке
+function pickStudent(g) {
+  const today = todayIso(), ls = lessons(g), st = students(g);
+  if (!st.length) return;
+  const cur = ls.find(l => l.date === today);
+  const catId = S().markTypes.find(t => t.id === "board")?.category || "classwork";
+  const cands = st.filter(s => !cur || !cellAbsence(cellMarks(g, cur.id, s.id))).map(s => {
+    let n = 0; for (const l of ls) for (const x of cellMarks(g, l.id, s.id)) if (typeOf(x.t)?.category === catId) n++;
+    return {s, n, w: 1 / Math.pow(1 + n, 2)};
+  });
+  if (!cands.length) return toast("Сегодня все отсутствуют");
+  const roll = () => { let r = Math.random() * cands.reduce((a, c) => a + c.w, 0); for (const c of cands) if ((r -= c.w) <= 0) return c; return cands[cands.length - 1]; };
+  let c = roll();
+  modal(`<div class="hd"><div class="t"><b>Кого спросить?</b></div></div><div class="bd" style="text-align:center">
+    <div id="who" style="font-size:26px;font-weight:800;margin:14px 0 6px"></div><div class="hint" id="whoN"></div>
+    <p class="hint">Чаще выпадают те, у кого меньше отметок за работу на уроке${cur ? ", отсутствующие не участвуют" : ""}.</p></div>
+    <div class="ft"><button class="btn" id="again">🎲 Ещё раз</button>${cur ? `<button class="btn pri" id="mark">Поставить отметку</button>` : ""}<button class="btn flat" data-close>Закрыть</button></div>`,
+  (m, close) => {
+    const show = () => { m.querySelector("#who").textContent = c.s.name; m.querySelector("#whoN").textContent = "Отметок за работу на уроке: " + c.n; };
+    show();
+    m.querySelector("#again").onclick = () => { if (cands.length > 1) { let n; do n = roll(); while (n === c); c = n; } show(); };
+    if (cur) m.querySelector("#mark").onclick = () => { close(); markDlg(g, c.s.id, cur.id); };
+  });
+}
+
+// ---------- Уроки ----------
+function lessonDlg(g, lid) {
+  const l = lid ? g.lessons[lid] : {date: todayIso(), topic: "", homework: "", note: ""};
+  modal(`<div class="hd"><div class="t"><b>${lid ? "Урок" : "Новый урок"}</b></div></div><div class="bd">
+    <label>Дата</label><input type="date" id="d" value="${l.date}">
+    <label>Тема урока</label><input type="text" id="tp" value="${esc(l.topic)}" placeholder="Например: Квадратные уравнения">
+    <label>Задание</label><textarea id="hw" rows="3" placeholder="Доп. задание, если есть">${esc(l.homework)}</textarea>
+    <label>Заметка (для себя)</label><textarea id="nt" rows="2">${esc(l.note)}</textarea>
+    <div class="row" style="margin-top:12px"><label style="margin:0;color:var(--text);font-size:15px" class="grow"><input type="checkbox" id="me" ${byMe(l) ? "checked" : ""}> Провёл я (оплачивается)</label>
+      ${moneyHidden() ? "" : `<span class="hint">цена</span><input class="num" style="width:90px" inputmode="numeric" id="pr" value="${l.price != null ? fmt(l.price) : ""}" placeholder="${fmt(groupPrice(g.id))}"><span>₽</span>`}</div>
+    ${moneyHidden() ? "" : `<div class="hint">Пустая цена — цена группы (${rub(groupPrice(g.id))}, меняется во вкладке «Доход»).</div>`}</div>
+    <div class="ft">${lid ? `<button class="btn dang" id="del" style="margin-right:auto">Удалить</button>` : ""}
+    <button class="btn flat" data-close>Отмена</button><button class="btn pri" id="ok">Сохранить</button></div>`,
+  (m, close) => {
+    m.querySelector("#ok").onclick = () => {
+      const id = lid || uid();
+      const x = (g.lessons[id] ||= {id});
+      Object.assign(x, {date: m.querySelector("#d").value || todayIso(), topic: m.querySelector("#tp").value.trim(),
+        homework: m.querySelector("#hw").value.trim(), note: m.querySelector("#nt").value.trim(), ts: now()});
+      const pi = m.querySelector("#pr");
+      if (pi) { const pr = num(pi.value); if (pi.value.trim() !== "" && pr != null) x.price = Math.max(0, pr); else delete x.price; }
+      if (m.querySelector("#me").checked) delete x.byMe; else x.byMe = false;
+      changed(); close(); render();
+    };
+    if (lid) m.querySelector("#del").onclick = () => confirmDlg("Удалить урок?", "Урок и все отметки за него исчезнут из журнала.", () => {
+      g.lessons[lid] = {...g.lessons[lid], deleted: true, ts: now()}; changed(); close(); render(); });
+  });
+}
+function renderLessons(g) {
+  const ls = lessons(g).reverse(), today = todayIso();
+  main.innerHTML = `<div class="pad"><div class="row" style="margin-bottom:10px"><span class="hint grow">Уроков: ${ls.length}, прошло: ${ls.filter(l => l.date <= today).length}, из них провёл я: ${ls.filter(l => l.date <= today && byMe(l)).length}</span>
+    <button class="btn" id="sched">📅 Заполнить по расписанию</button></div>
+    ${ls.length ? ls.map(l => `<div class="item ${l.date === today ? "todayi" : ""}" data-l="${l.id}">
+      <div class="date" style="${l.date > today ? "color:var(--sub)" : ""}">${ruDate(l.date, {day: "2-digit", month: "2-digit"})}<small>${ruDate(l.date, {weekday: "short"})}</small></div>
+      <div class="grow"><b style="${l.topic ? "" : "color:var(--sub)"}">${esc(l.topic || "Тема не указана")}</b>
+      ${l.homework ? `<div>Задание: ${esc(l.homework)}</div>` : ""}${l.note ? `<div class="hint"><i>${esc(l.note)}</i></div>` : ""}</div>
+      <button class="pay ${byMe(l) ? "on" : ""}" data-pay="${l.id}" title="Нажмите, чтобы переключить: провёл я / не я">${byMe(l) ? "✓ я" + (moneyHidden() ? "" : " · " + rub(lessonPrice(g, l))) : "✗ не я"}</button></div>`).join("")
+    : `<div class="empty">Уроков пока нет. Нажмите «＋», чтобы добавить урок с темой и домашним заданием.</div>`}<div style="height:80px"></div></div>
+    <button class="fab" id="add">＋</button>`;
+  main.querySelectorAll(".item").forEach(e => e.onclick = ev => {
+    const pb = ev.target.closest("[data-pay]");
+    if (pb) { const l = g.lessons[pb.dataset.pay]; if (byMe(l)) l.byMe = false; else delete l.byMe; l.ts = now(); changed(); renderLessons(g); return; }
+    lessonDlg(g, e.dataset.l);
+  });
+  main.querySelector("#add").onclick = () => lessonDlg(g);
+  main.querySelector("#sched").onclick = () => scheduleDlg(g);
+}
+// Создать уроки на период по дням недели
+function scheduleDlg(g) {
+  const days = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"];
+  const d = new Date(), end = new Date(d.getFullYear(), d.getMonth() < 8 ? 4 : 11, d.getMonth() < 8 ? 31 : 28);
+  const iso = x => x.getFullYear() + "-" + String(x.getMonth() + 1).padStart(2, "0") + "-" + String(x.getDate()).padStart(2, "0");
+  modal(`<div class="hd"><div class="t"><b>Уроки по расписанию</b></div></div><div class="bd">
+    <div class="row"><div class="grow"><label>С</label><input type="date" id="from" value="${todayIso()}" style="width:100%"></div><div class="grow"><label>По</label><input type="date" id="to" value="${iso(end)}" style="width:100%"></div></div>
+    <label>Дни недели</label><div>${days.map((n, i) => `<label style="display:inline-block;margin-right:10px;color:var(--text)"><input type="checkbox" data-wd="${(i + 1) % 7}"> ${n}</label>`).join("")}</div>
+    <label>Уроков в такой день</label><input class="num" id="per" value="1">
+    <p class="hint" id="info">В дни, где урок уже есть, новый не добавляется. Темы можно вписать потом.</p></div>
+    <div class="ft"><button class="btn flat" data-close>Отмена</button><button class="btn pri" id="ok">Создать</button></div>`,
+  (m, close) => {
+    const list = () => {
+      const f = m.querySelector("#from").value, t = m.querySelector("#to").value;
+      const wd = [...m.querySelectorAll("[data-wd]:checked")].map(x => +x.dataset.wd), per = Math.max(1, Math.min(4, Math.round(num(m.querySelector("#per").value) || 1)));
+      const have = {}; for (const l of lessons(g)) have[l.date] = (have[l.date] || 0) + 1;
+      const out = []; if (!f || !t || !wd.length) return out;
+      for (let x = new Date(f + "T12:00:00"); iso(x) <= t && out.length < 400; x.setDate(x.getDate() + 1))
+        if (wd.includes(x.getDay())) for (let k = have[iso(x)] || 0; k < per; k++) out.push(iso(x));
+      return out;
+    };
+    const upd = () => { const n = list().length; m.querySelector("#ok").textContent = n ? "Создать " + n : "Создать"; m.querySelector("#ok").disabled = !n; };
+    m.querySelectorAll("input").forEach(i => i.oninput = upd); upd();
+    m.querySelector("#ok").onclick = () => {
+      const ds = list(); let k = 0;
+      for (const date of ds) { const id = uid(); g.lessons[id] = {id, date, topic: "", homework: "", note: "", ts: now() + (k++)}; }
+      changed(); close(); render(); toast("Добавлено уроков: " + ds.length);
+    };
+  });
+}
+
+// ---------- Ученики ----------
+function renderStudents(g) {
+  const st = students(g);
+  main.innerHTML = `<div class="pad">
+    <div class="row" style="margin-bottom:10px"><span class="hint grow">Учеников: ${st.length}</span>
+      <button class="btn flat" id="ren">Переименовать группу</button><button class="btn flat" id="cp">Новая группа с этими учениками</button><button class="btn dang" id="dg">Удалить группу</button></div>
+    ${st.map((s, i) => `<div class="item" data-s="${s.id}"><span class="hint" style="width:24px;text-align:right">${i + 1}</span>
+      <div class="grow">${esc(s.name)}${s.note ? `<div class="hint">${esc(s.note)}</div>` : ""}</div>
+      <button class="btn flat" data-ren="${s.id}">✎</button><button class="btn flat" data-del="${s.id}">✕</button></div>`).join("")
+    || `<div class="empty">Учеников пока нет. Нажмите «＋» и вставьте список класса — по одному ФИО в строке.</div>`}
+    <div style="height:80px"></div></div><button class="fab" id="add">＋</button>`;
+  main.querySelector("#add").onclick = () => ask("Добавить учеников", "По одному ФИО в строке. Можно вставить список из Excel или Word.", "", t => {
+    let n = 0;
+    for (let line of t.split("\n")) { line = line.replace(/^\s*\d+[.)]\s*/, "").replace(/\s+/g, " ").trim(); if (!line) continue;
+      const id = uid(); g.students[id] = {id, name: line, note: "", ts: now()}; n++; }
+    if (n) { changed(); render(); toast("Добавлено учеников: " + n); }
+  }, true);
+  main.querySelector("#ren").onclick = () => ask("Название группы", "", g.name, t => { if (t.trim()) { g.name = t.trim(); g.ts = now(); changed(); render(); } });
+  main.querySelector("#cp").onclick = () => newGroupDlg(g.id);
+  main.querySelector("#dg").onclick = () => confirmDlg("Удалить группу?", `Группа «${g.name}» и весь её журнал будут удалены на всех устройствах.`, () => {
+    g.deleted = true; g.ts = now(); ui.group = ""; changed(); render(); });
+  main.querySelectorAll(".item").forEach(e => e.onclick = ev => {
+    const id = e.dataset.s;
+    if (ev.target.dataset.ren) ask("ФИО ученика", "", g.students[id].name, t => { if (t.trim()) { Object.assign(g.students[id], {name: t.trim(), ts: now()}); changed(); render(); } });
+    else if (ev.target.dataset.del) confirmDlg("Удалить ученика?", `«${g.students[id].name}» и все его отметки исчезнут из журнала.`, () => {
+      g.students[id] = {...g.students[id], deleted: true, ts: now()}; changed(); render(); });
+    else studentCard(g, id);
+  });
+}
+function studentCard(g, sid) {
+  const s = g.students[sid], r = summary(g, sid), st = S();
+  const hist = lessons(g).reverse().map(l => ({l, m: cellMarks(g, l.id, sid)})).filter(x => x.m.length);
+  const m = modal(`<div class="hd"><div class="t"><b>${esc(s.name)}</b></div></div><div class="bd">
+    <div class="row"><div class="grow"><span class="hint">Всего баллов</span><div style="font-size:28px;font-weight:800">${fmt(r.total)} из ${fmt(st.courseworkMax + st.examMax)}</div></div>
+      <span class="grade" style="background:${gradeColor(r.grade)};font-size:26px;padding:8px 14px">${esc(r.grade || "—")}</span></div>
+    ${r.cats.map(c => `<div style="margin-top:10px" class="row"><span class="grow">${esc(c.name)}</span><b class="${ptsCls(c.value)}">${fmt(c.value)}${c.cap > 0 ? " / " + fmt(c.cap) : ""}</b></div>
+      ${c.cap > 0 ? `<div class="bar"><i style="width:${Math.max(0, Math.min(100, c.value / c.cap * 100))}%"></i></div>` : ""}`).join("")}
+    <hr style="border:0;border-top:1px solid var(--line)">
+    <div class="row"><b class="grow">Текущие баллы</b><b>${fmt(r.cw)} / ${fmt(st.courseworkMax)}</b></div>
+    ${r.cwRaw !== r.cw ? `<div class="hint">Набрано ${fmt(r.cwRaw)}, засчитано не больше ${fmt(st.courseworkMax)}</div>` : ""}
+    <div class="row" style="margin-top:8px"><b class="grow">Итоговая контрольная</b><input class="num" inputmode="decimal" id="ex" value="${r.hasExam ? fmt(r.exam) : ""}" placeholder="—"> / ${fmt(st.examMax)}</div>
+    <div class="hint" style="margin-top:8px">Пропуски: по неуважительной — ${r.absU}, по уважительной — ${r.absE} (прошло уроков: ${r.past})</div>
+    <label>Заметка</label><textarea id="nt" rows="2" style="width:100%">${esc(s.note)}</textarea>
+    <div class="cat">История отметок</div>
+    ${hist.map(x => { const a = cellAbsence(x.m), p = cellPoints(x.m); return `<div class="mt" style="${a === 2 ? "background:var(--abs)" : a === 1 ? "background:var(--exc)" : ""}"><div class="row">
+      <span class="hint" style="width:80px">${ruDate(x.l.date, {day: "numeric", month: "short"})}</span>
+      <span class="grow">${x.m.map(y => { const t = typeOf(y.t); return t ? esc(t.name) + (t.numeric ? ": " + fmt(y.v) : "") : "?"; }).join(", ")}
+      ${x.l.topic ? `<br><span class="hint">${esc(x.l.topic)}</span>` : ""}</span><b class="${ptsCls(p)}">${p > 0 ? "+" : ""}${fmt(p)}</b></div></div>`; }).join("") || `<div class="hint">Отметок пока нет</div>`}
+    </div><div class="ft"><button class="btn pri" data-close>Готово</button></div>`);
+  const origRemove = m.remove.bind(m);
+  m.remove = () => {
+    setExam(g, sid, m.querySelector("#ex").value);
+    const nt = m.querySelector("#nt").value.trim(); if (nt !== (s.note || "")) { Object.assign(s, {note: nt, ts: now()}); changed(); }
+    origRemove(); render();
+  };
+}
+function setExam(g, sid, text) {
+  const cur = g.exam[sid], v = text.trim() === "" ? null : num(text);
+  if (text.trim() !== "" && v == null) return;
+  if ((cur ? cur.v ?? null : null) === (v == null ? null : Math.min(Math.max(v, 0), S().examMax))) return;
+  g.exam[sid] = v == null ? {ts: now()} : {v: Math.min(Math.max(v, 0), S().examMax), ts: now()};
+  changed();
+}
+
+// ---------- Итоги ----------
+const attCat = () => (S().markTypes.find(t => t.presence) || S().markTypes.find(t => t.absence) || {}).category || "attendance";
+function renderSummary(g) {
+  const s = S(), ac = attCat(), sort = ui.sumSort, det = ui.sumDetail;
+  const all = students(g).map((x, i) => ({s: x, i, r: summary(g, x.id)}));
+  const avgN = all.length ? all.reduce((a, x) => a + x.r.total, 0) / all.length : 0;
+  const avg = all.length ? fmt(Math.round(avgN * 10) / 10) : "—";
+  const dist = [...s.gradeScale].sort((a, b) => b.min - a.min).map(gr => `«${esc(gr.grade)}» — ${all.filter(x => x.r.grade === gr.grade).length}`).join(", ");
+  for (const x of all) {
+    const why = [];
+    if (x.r.absU >= 3) why.push("пропусков без причины: " + x.r.absU);
+    if (all.length >= 3 && avgN > 5 && x.r.total < avgN * 0.6) why.push("баллов намного меньше среднего по группе");
+    x.risk = why.join("; ");
+  }
+  // Подробный режим: столбцы — уроки, где есть отметки выбранных категорий
+  const detCats = det === "all" ? s.categories.filter(c => c.id !== ac) : s.categories.filter(c => c.id === det);
+  const inDet = t => t && detCats.some(c => c.id === t.category);
+  let dcols = [];
+  if (det) {
+    const ord = {};
+    for (const l of lessons(g)) {
+      const types = new Set();
+      for (const x of all) for (const y of cellMarks(g, l.id, x.s.id)) { const t = typeOf(y.t); if (inDet(t) && !t.presence) types.add(t); }
+      if (!types.size) continue;
+      const lab = [...types].sort((a, b) => b.numeric - a.numeric).slice(0, 2).map(t => { if (!t.numeric) return t.short; ord[t.id] = (ord[t.id] || 0) + 1; return t.short + " " + ord[t.id]; });
+      dcols.push({l, lab: lab.join(", ")});
+    }
+  }
+  const cellDet = (sid, lid) => cellMarks(g, lid, sid).filter(y => inDet(typeOf(y.t)) && !typeOf(y.t).presence);
+  const val = (x, k) => {
+    if (k === "name") return x.s.name;
+    if (k === "total") return x.r.total;
+    if (k === "cw") return x.r.cw;
+    if (k === "exam") return x.r.hasExam ? x.r.exam : -1;
+    if (k === "att") return x.r.past ? x.r.attended / x.r.past : 1;
+    if (k === "absU") return x.r.absU;
+    if (k === "absE") return x.r.absE;
+    if (k === "risk") return x.risk ? 1 : 0;
+    if (k.startsWith("cat:")) return (x.r.cats.find(c => c.id === k.slice(4)) || {}).value || 0;
+    if (k.startsWith("l:")) { const m = cellDet(x.s.id, k.slice(2)); return m.length ? cellPoints(m) : -1e9; }
+    return x.i;
+  };
+  const norm = t => t.toLowerCase().replace(/ё/g, "е"), q = norm(ui.sumQ.trim());
+  const rows = all.filter(x => !q || norm(x.s.name).includes(q))
+    .sort((a, b) => { const va = val(a, sort.key), vb = val(b, sort.key);
+      const c = typeof va === "string" ? collator.compare(va, vb) : va - vb; return (c || a.i - b.i) * sort.dir; });
+  const th = (k, html, cls = "") => `<th data-sort="${k}" class="${cls}">${html}${sort.key === k ? ` <span class="arr">${sort.dir > 0 ? "▲" : "▼"}</span>` : ""}</th>`;
+  const catCell = (x, c) => {
+    if (c.id === ac) return `<td title="Посещено уроков из прошедших. Баллы за посещаемость: ${fmt(c.value)}"><b>${x.r.attended}/${x.r.past}</b>${c.value ? ` <small class="${ptsCls(c.value)}">${c.value > 0 ? "+" : ""}${fmt(c.value)}</small>` : ""}</td>`;
+    return `<td class="${ptsCls(c.value)}" title="${c.raw !== c.value ? "Набрано " + fmt(c.raw) + ", засчитано " + fmt(c.value) : ""}">${fmt(c.value)}</td>`;
+  };
+  let head, body;
+  if (!det) {
+    head = `<th>№</th>${th("name", "Ученик", "n")}${th("total", "Всего")}<th>Оценка</th>
+      ${th("cw", `Текущие<small>из ${fmt(s.courseworkMax)}</small>`)}${th("exam", `Итоговая<small>из ${fmt(s.examMax)}</small>`)}
+      ${s.categories.map(c => c.id === ac ? th("att", "Посещено<small>из прошедших</small>") : th("cat:" + c.id, `${esc(c.name)}${c.cap > 0 ? `<small>до ${fmt(c.cap)}</small>` : ""}`)).join("")}
+      ${th("absU", "Пропуски<small>неуваж.</small>")}${th("absE", "Пропуски<small>уваж.</small>")}`;
+    body = rows.map((x, n) => `<tr class="${x.risk ? "risk" : ""}"><td class="hint">${n + 1}</td><td class="n" data-s="${x.s.id}">${x.risk ? `<span title="${esc(x.risk)}">⚠ </span>` : ""}${esc(x.s.name)}</td>
+      <td><b style="font-size:17px">${fmt(x.r.total)}</b></td><td>${x.r.grade ? `<span class="grade" style="background:${gradeColor(x.r.grade)}">${esc(x.r.grade)}</span>` : ""}</td>
+      <td><b>${fmt(x.r.cw)}</b></td><td><input class="num" inputmode="decimal" data-ex="${x.s.id}" value="${x.r.hasExam ? fmt(x.r.exam) : ""}" placeholder="—"></td>
+      ${x.r.cats.map(c => catCell(x, c)).join("")}
+      <td class="neg">${x.r.absU || ""}</td><td style="color:#B28704">${x.r.absE || ""}</td></tr>`).join("");
+  } else {
+    head = `${th("name", "Ученик", "n")}${dcols.map(d => th("l:" + d.l.id, `${esc(d.lab)}<small>${ruDate(d.l.date, {day: "2-digit", month: "2-digit"})}</small>`)).join("")}
+      ${detCats.map(c => th("cat:" + c.id, `${esc(c.name)}${c.cap > 0 ? `<small>до ${fmt(c.cap)}</small>` : ""}`, "sub")).join("")}${th("total", "Всего", "sub")}`;
+    body = rows.map(x => `<tr class="${x.risk ? "risk" : ""}"><td class="n" data-s="${x.s.id}">${esc(x.s.name)}</td>
+      ${dcols.map(d => { const m = cellDet(x.s.id, d.l.id), a = cellAbsence(cellMarks(g, d.l.id, x.s.id));
+        return `<td class="d ${m.length ? ptsCls(cellPoints(m)) : ""}" data-l="${d.l.id}" data-sid="${x.s.id}" title="${esc(d.l.topic)}">${m.length ? esc(cellText(m)) : a ? `<span class="hint">${a === 2 ? "Н" : "УП"}</span>` : `<span class="hint">—</span>`}</td>`; }).join("")}
+      ${detCats.map(c => { const v = x.r.cats.find(y => y.id === c.id) || {value: 0, raw: 0}; return `<td class="sub ${ptsCls(v.value)}" title="${v.raw !== v.value ? "Набрано " + fmt(v.raw) : ""}">${fmt(v.value)}</td>`; }).join("")}
+      <td class="sub">${fmt(x.r.total)}</td></tr>`).join("");
+  }
+  main.innerHTML = `<div class="toolbar" style="position:static">
+    <input type="text" id="q" placeholder="🔍 Поиск ученика" value="${esc(ui.sumQ)}" style="width:170px">
+    <select id="det"><option value="">Кратко</option><option value="all" ${det === "all" ? "selected" : ""}>Подробно: все работы</option>
+      ${s.categories.map(c => `<option value="${c.id}" ${det === c.id ? "selected" : ""}>Подробно: ${esc(c.name)}</option>`).join("")}</select>
+    <span>Средний: <b>${avg}</b></span><span class="hint">${dist}</span><button class="btn flat" id="csv" style="margin-left:auto">Экспорт в Excel</button></div>
+    <div style="overflow:auto;height:calc(100% - 58px)"><table class="sum"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>
+    ${all.length ? (rows.length ? "" : `<div class="empty">Никого не найдено</div>`) : `<div class="empty">Нет учеников</div>`}
+    ${det && !dcols.length && all.length ? `<div class="empty">В этой категории отметок пока нет</div>` : ""}
+    <p class="hint" style="padding:0 12px">Нажмите на заголовок столбца, чтобы отсортировать. ⚠ — много пропусков без причины или баллов намного меньше среднего.${det ? " Нажмите на клетку, чтобы изменить отметку." : ""}</p></div>`;
+  main.querySelectorAll("th[data-sort]").forEach(h => h.onclick = () => {
+    const k = h.dataset.sort; ui.sumSort = sort.key === k ? {key: k, dir: -sort.dir} : {key: k, dir: k === "name" ? 1 : -1}; renderSummary(g); });
+  const qi = main.querySelector("#q");
+  qi.oninput = () => { ui.sumQ = qi.value; renderSummary(g); const n = main.querySelector("#q"); n.focus(); n.setSelectionRange(n.value.length, n.value.length); };
+  main.querySelector("#det").onchange = e => { ui.sumDetail = e.target.value; if (/^(l:|cat:)/.test(ui.sumSort.key)) ui.sumSort = {key: "name", dir: 1}; renderSummary(g); };
+  main.querySelectorAll("input[data-ex]").forEach(i => i.onchange = () => { setExam(g, i.dataset.ex, i.value); renderSummary(g); });
+  main.querySelectorAll("td[data-s]").forEach(td => td.onclick = () => studentCard(g, td.dataset.s));
+  main.querySelectorAll("td[data-l]").forEach(td => td.onclick = () => markDlg(g, td.dataset.sid, td.dataset.l));
+  main.querySelector("#csv").onclick = () => exportCsv(g);
+}
+function exportCsv(g) {
+  const q = v => { v = String(v ?? ""); return /[;"\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v; };
+  const st = students(g), ls = lessons(g), s = S();
+  const rows = [["Ученик", "Всего", "Оценка", `Текущие (из ${fmt(s.courseworkMax)})`, `Итоговая (из ${fmt(s.examMax)})`, ...s.categories.map(c => c.name), "Посещено", "Прошло уроков", "Пропуски неуваж.", "Пропуски уваж."]];
+  for (const x of st) { const r = summary(g, x.id); rows.push([x.name, fmt(r.total), r.grade, fmt(r.cw), r.hasExam ? fmt(r.exam) : "", ...r.cats.map(c => fmt(c.value)), r.attended, r.past, r.absU, r.absE]); }
+  rows.push([]); rows.push(["Журнал"]);
+  rows.push(["Ученик", ...ls.map(l => ruDate(l.date, {day: "2-digit", month: "2-digit", year: "numeric"}) + (l.topic ? " " + l.topic : ""))]);
+  for (const x of st) rows.push([x.name, ...ls.map(l => cellText(cellMarks(g, l.id, x.id)))]);
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob(["﻿" + rows.map(r => r.map(q).join(";")).join("\r\n")], {type: "text/csv"}));
+  a.download = `${g.name.replace(/[\\/:*?"<>|]/g, "_")} ${todayIso()}.csv`; a.click();
+}
+
+// ---------- План баллов ----------
+function defaultPlan() {
+  const r = (name, category, type, count, points) => ({id: uid(), name, category, type, count, points});
+  return {exam: 30, rows: [
+    r("Работа на уроке", "classwork", "", 1, 20),
+    r("Доп. задания", "homework", "hw_ok", 10, 2),
+    r("Контрольные работы", "tests", "test", 2, 10),
+    r("Рубежный контроль", "tests", "module", 1, 10),
+  ]};
+}
+const r2 = v => Math.round(v * 100) / 100;
+function renderPlan(g) {
+  const s = S();
+  if (!s.plan) s.plan = defaultPlan();   // сохраняется при первом изменении
+  const p = s.plan, cats = s.categories;
+  const save = () => { s.ts = now(); changed(); };
+  const rowSum = r => r2((r.count || 0) * (r.points || 0));
+  const draw = () => {
+    const cw = r2(p.rows.reduce((a, r) => a + rowSum(r), 0)), grand = r2(cw + (p.exam || 0)), diff = r2(100 - grand);
+    const held = t => { if (!g || !t) return null; let n = 0; for (const l of lessons(g)) if (Object.values(g.marks[l.id] || {}).some(c => c.m.some(x => x.t === t))) n++; return n; };
+    const byCat = {}; for (const r of p.rows) byCat[r.category] = r2((byCat[r.category] || 0) + rowSum(r));
+    const warns = [];
+    const seen = {};
+    for (const r of p.rows) if (r.type) { if (seen[r.type] != null && seen[r.type] !== r.points) warns.push(`Отметка «${typeOf(r.type)?.short}» указана в двух строках с разными баллами — применится последняя.`); seen[r.type] = r.points; }
+    main.innerHTML = `<div class="pad"><div class="card"><h3>План бально-рейтинговой системы</h3>
+      <p class="hint">Распишите, сколько будет работ каждого вида и сколько баллов стоит одна. Сумма всех строк и итоговой должна быть ровно 100. Кнопка «⇆» подгоняет баллы строки так, чтобы вышло 100.</p>
+      <div style="overflow-x:auto"><table class="plan"><thead><tr><th>Что</th><th class="hide-m">Категория</th><th class="hide-m">Отметка</th><th>Кол-во</th><th>Баллов за 1</th><th>Итого</th><th></th></tr></thead><tbody>
+      ${p.rows.map((r, i) => { const h = held(r.type); return `<tr>
+        <td><input type="text" data-f="name" data-i="${i}" value="${esc(r.name)}">${r.type && h != null ? `<div class="hint">проведено: ${h} из ${r.count}</div>` : ""}</td>
+        <td class="hide-m"><select data-f="category" data-i="${i}">${cats.map(c => `<option value="${c.id}" ${c.id === r.category ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select></td>
+        <td class="hide-m"><select data-f="type" data-i="${i}"><option value="">— без привязки —</option>${s.markTypes.filter(t => !isAtt(t)).map(t => `<option value="${t.id}" ${t.id === r.type ? "selected" : ""}>${esc(t.short)} — ${esc(t.name)}</option>`).join("")}</select></td>
+        <td><input class="num" style="width:56px" inputmode="numeric" data-f="count" data-i="${i}" value="${fmt(r.count)}"></td>
+        <td><input class="num" style="width:62px" inputmode="decimal" data-f="points" data-i="${i}" value="${fmt(r.points)}"></td>
+        <td><b>${fmt(rowSum(r))}</b></td>
+        <td style="white-space:nowrap"><button class="btn flat sm" data-fit="${i}" title="Подогнать баллы этой строки до суммы 100">⇆</button><button class="btn flat sm" data-del="${i}">✕</button></td></tr>`; }).join("")}
+      <tr><td><b>Итоговая контрольная / экзамен</b></td><td class="hide-m"></td><td class="hide-m"></td><td>1</td>
+        <td><input class="num" style="width:62px" inputmode="decimal" id="exam" value="${fmt(p.exam || 0)}"></td><td><b>${fmt(p.exam || 0)}</b></td><td></td></tr></tbody></table></div>
+      <button class="btn flat" id="add">＋ Строка</button>
+      <div class="total ${diff === 0 ? "ok" : "bad"}">Сумма: ${fmt(grand)} из 100 ${diff === 0 ? "✓" : diff > 0 ? `— не хватает ${fmt(diff)}` : `— лишние ${fmt(-diff)}`}</div>
+      <div class="row"><span class="grow">Текущая работа: <b>${fmt(cw)}</b> · итоговая: <b>${fmt(p.exam || 0)}</b></span></div>
+      ${warns.map(w => `<div class="hint" style="color:var(--neg)">⚠ ${esc(w)}</div>`).join("")}</div>
+      <div class="card"><h3>По категориям</h3><table class="plan"><thead><tr><th>Категория</th><th>По плану</th><th>Лимит сейчас</th></tr></thead><tbody>
+        ${cats.map(c => `<tr><td>${esc(c.name)}</td><td><b>${byCat[c.id] != null ? fmt(byCat[c.id]) : "—"}</b></td><td class="${byCat[c.id] != null && byCat[c.id] !== c.cap ? "neg" : ""}">${c.cap > 0 ? fmt(c.cap) : "без лимита"}</td></tr>`).join("")}
+        <tr><td>Максимум текущих</td><td><b>${fmt(cw)}</b></td><td class="${cw !== s.courseworkMax ? "neg" : ""}">${fmt(s.courseworkMax)}</td></tr>
+        <tr><td>Итоговая</td><td><b>${fmt(p.exam || 0)}</b></td><td class="${(p.exam || 0) !== s.examMax ? "neg" : ""}">${fmt(s.examMax)}</td></tr></tbody></table>
+      <p class="hint">«Применить» выставит лимиты категорий, максимум текущих и итоговой, а у привязанных отметок — баллы (у КР и РК — максимум за работу). Категории без строк в плане не меняются. Уже выставленные отметки пересчитаются.</p>
+      <div class="row"><button class="btn" id="reset">Стандартный план</button><span class="grow"></span><button class="btn pri" id="apply" ${diff === 0 ? "" : "disabled"}>Применить к настройкам</button></div>
+      ${diff !== 0 ? `<p class="hint">Применить можно, когда сумма ровно 100.</p>` : ""}</div></div>`;
+    const $ = q => main.querySelector(q);
+    main.querySelectorAll("[data-f]").forEach(e => e.onchange = () => {
+      const r = p.rows[e.dataset.i], f = e.dataset.f;
+      if (f === "count" || f === "points") r[f] = Math.max(0, num(e.value) ?? 0); else r[f] = e.value;
+      if (f === "type" && e.value) { const t = typeOf(e.value); r.category = t.category; r.points = t.numeric ? t.maxPoints : t.points; }
+      save(); draw();
+    });
+    $("#exam").onchange = e => { p.exam = Math.max(0, num(e.target.value) ?? 0); save(); draw(); };
+    main.querySelectorAll("[data-fit]").forEach(b => b.onclick = () => {
+      const r = p.rows[b.dataset.fit]; if (!r.count) r.count = 1;
+      const exact = (100 - (grand - rowSum(r))) / r.count;
+      r.points = Math.max(0, r2(exact)); save(); draw();
+      if (exact < 0) toast("Другие строки уже дают больше 100");
+      else if (r2(exact) !== exact) toast("Ровно не делится — поменяйте количество или баллы в другой строке");
+    });
+    main.querySelectorAll("[data-del]").forEach(b => b.onclick = () => { p.rows.splice(b.dataset.del, 1); save(); draw(); });
+    $("#add").onclick = () => { p.rows.push({id: uid(), name: "Новая работа", category: cats.find(c => c.id !== attCat())?.id || cats[0]?.id || "", type: "", count: 1, points: 0}); save(); draw(); };
+    $("#reset").onclick = () => confirmDlg("Вернуть стандартный план?", "Работа на уроке 20, доп. задания 10×2, КР 2×10, РК 1×10, итоговая 30.", () => { s.plan = defaultPlan(); save(); renderPlan(g); });
+    $("#apply").onclick = () => {
+      const ch = [];
+      if (s.courseworkMax !== cw) ch.push(`Максимум текущих: ${fmt(s.courseworkMax)} → ${fmt(cw)}`);
+      if (s.examMax !== (p.exam || 0)) ch.push(`Итоговая: ${fmt(s.examMax)} → ${fmt(p.exam || 0)}`);
+      for (const c of cats) if (byCat[c.id] != null && byCat[c.id] !== c.cap) ch.push(`Лимит «${c.name}»: ${c.cap > 0 ? fmt(c.cap) : "нет"} → ${fmt(byCat[c.id])}`);
+      for (const r of p.rows) { const t = typeOf(r.type); if (!t) continue; const cur = t.numeric ? t.maxPoints : t.points;
+        if (cur !== r.points) ch.push(`${t.short} (${t.name}): ${t.numeric ? "максимум" : "баллы"} ${fmt(cur)} → ${fmt(r.points)}`); }
+      if (!ch.length) return toast("Настройки уже совпадают с планом");
+      modal(`<div class="hd"><div class="t"><b>Применить план?</b></div></div><div class="bd">${ch.map(x => `<div>• ${esc(x)}</div>`).join("")}</div>
+        <div class="ft"><button class="btn flat" data-close>Отмена</button><button class="btn pri" id="ok">Применить</button></div>`,
+      (m, close) => m.querySelector("#ok").onclick = () => {
+        s.courseworkMax = cw; s.examMax = p.exam || 0;
+        for (const c of cats) if (byCat[c.id] != null) c.cap = byCat[c.id];
+        for (const r of p.rows) { const t = s.markTypes.find(t => t.id === r.type); if (!t) continue; if (t.numeric) t.maxPoints = r.points; else t.points = r.points; }
+        save(); close(); draw(); toast("План применён, баллы пересчитаны");
+      });
+    };
+  };
+  draw();
+}
+
+// ---------- Доход ----------
+function renderIncome() {
+  if (moneyHidden()) { ui.tab = "settings"; return render(); }
+  const s = S(), today = todayIso(), gs = groups();
+  const all = []; // все уроки всех групп
+  for (const g of gs) for (const l of lessons(g)) all.push({g, l, me: byMe(l), price: lessonPrice(g, l), past: l.date <= today, month: l.date.slice(0, 7)});
+  const months = [...new Set(all.map(x => x.month))].sort().reverse();
+  const cur = today.slice(0, 7);
+  if (ui.incPeriod == null) ui.incPeriod = months.includes(cur) ? cur : "";
+  const per = ui.incPeriod, inP = x => !per || x.month === per;
+  const sel = all.filter(inP);
+  const held = sel.filter(x => x.past && x.me), notMe = sel.filter(x => x.past && !x.me), plan = sel.filter(x => !x.past && x.me);
+  const sum = a => a.reduce((t, x) => t + x.price, 0);
+  const mName = m => { const t = ruDate(m + "-15", {month: "long", year: "numeric"}).replace(" г.", ""); return t[0].toUpperCase() + t.slice(1); };
+  const cell = a => a.length ? `<span style="white-space:nowrap">${a.length} · <b>${rub(sum(a))}</b></span>` : `<span class="hint">—</span>`;
+  main.innerHTML = `<div class="pad">
+    <div class="card"><div class="row" style="margin-bottom:10px"><h3 class="grow" style="margin:0">Доход</h3>
+      <select id="per"><option value="">Весь период</option>${months.map(m => `<option value="${m}" ${m === per ? "selected" : ""}>${mName(m)}</option>`).join("")}</select></div>
+      <div class="kpis">
+        <div class="kpi"><span class="hint">Провёл я</span><b>${held.length}</b><span class="hint">занятий</span></div>
+        <div class="kpi"><span class="hint">Заплатят (примерно)</span><b class="pos">${rub(sum(held))}</b></div>
+        <div class="kpi"><span class="hint">Вёл не я</span><b>${notMe.length}</b><span class="hint">не оплачивается</span></div>
+        <div class="kpi"><span class="hint">Впереди по плану</span><b>${plan.length}</b><span class="hint">ещё ${rub(sum(plan))}</span></div>
+      </div>
+      ${gs.length > 1 ? `<table class="plan" style="margin-top:12px"><thead><tr><th>Группа</th><th>Провёл я</th><th>Не я</th><th>Впереди</th></tr></thead><tbody>
+        ${gs.map(g => { const a = sel.filter(x => x.g === g); return `<tr><td>${esc(g.name)}</td><td>${cell(a.filter(x => x.past && x.me))}</td><td>${a.filter(x => x.past && !x.me).length || ""}</td><td>${cell(a.filter(x => !x.past && x.me))}</td></tr>`; }).join("")}</tbody></table>` : ""}
+      <p class="hint">Считаются уроки из вкладки «Уроки» по дате: прошедшие и сегодняшние — проведённые, будущие — «впереди». Урок, который вёл не я, отмечается в списке уроков кнопкой «✓ я» → «✗ не я» или в меню урока в журнале.</p></div>
+    <div class="card"><h3>По месяцам</h3>${months.length ? `<div style="overflow-x:auto"><table class="plan"><thead><tr><th>Месяц</th>${gs.length > 1 ? gs.map(g => `<th>${esc(g.name)}</th>`).join("") : ""}<th>Всего: занятий · сумма</th></tr></thead><tbody>
+      ${months.map(m => { const a = all.filter(x => x.month === m && x.past && x.me); const fut = all.filter(x => x.month === m && !x.past && x.me).length;
+        return `<tr><td>${mName(m)}</td>${gs.length > 1 ? gs.map(g => `<td>${cell(a.filter(x => x.g === g))}</td>`).join("") : ""}<td>${cell(a)}${fut ? ` <span class="hint">+${fut} впереди</span>` : ""}</td></tr>`; }).join("")}
+      </tbody></table></div>` : `<div class="hint">Уроков пока нет.</div>`}</div>
+    <div class="card"><h3>Цена занятия</h3>
+      <div class="row"><span class="grow">По умолчанию</span><input class="num" style="width:90px" inputmode="numeric" id="defP" value="${fmt(s.lessonPrice ?? 2000)}"> ₽</div>
+      ${gs.map(g => `<div class="row" style="margin-top:6px"><span class="grow">${esc(g.name)}</span><input class="num" style="width:90px" inputmode="numeric" data-gp="${g.id}" value="${s.groupPrices?.[g.id] != null ? fmt(s.groupPrices[g.id]) : ""}" placeholder="${fmt(s.lessonPrice ?? 2000)}"> ₽</div>`).join("")}
+      <p class="hint">Пустое поле у группы — цена по умолчанию. Цену отдельного урока можно поменять в карточке урока.</p></div>
+    <div class="card"><h3>🔒 PIN-код</h3>
+      ${pinSet() ? `<p>PIN установлен. Без него вкладка «Доход» не видна, а у уроков не показываются цены. Вкладка закрывается сама, когда вы уходите с неё или сворачиваете журнал.</p>
+        <div class="row"><button class="btn" id="pinCh">Сменить PIN</button><button class="btn dang" id="pinRm">Убрать PIN</button><span class="grow"></span><button class="btn pri" id="pinLock">🔒 Закрыть сейчас</button></div>`
+      : `<p>Поставьте PIN, чтобы показывать журнал другим людям: вкладка «Доход» и цены уроков спрячутся.</p><button class="btn pri" id="pinSet">Поставить PIN</button>`}
+      <p class="hint">PIN прячет суммы от чужих глаз на экране. Это не шифрование: цены уроков хранятся в данных журнала.</p></div></div>`;
+  if (main.querySelector("#pinSet")) main.querySelector("#pinSet").onclick = setPinFlow;
+  if (main.querySelector("#pinCh")) main.querySelector("#pinCh").onclick = setPinFlow;
+  if (main.querySelector("#pinLock")) main.querySelector("#pinLock").onclick = () => { incomeUnlocked = true; lockIncome(); };
+  if (main.querySelector("#pinRm")) main.querySelector("#pinRm").onclick = () => confirmDlg("Убрать PIN?", "Вкладка «Доход» и цены уроков снова будут видны всем.", () => { delete S().incomePin; S().ts = now(); changed(); render(); });
+  main.querySelector("#per").onchange = e => { ui.incPeriod = e.target.value; renderIncome(); };
+  main.querySelector("#defP").onchange = e => { const v = num(e.target.value); if (v != null) { s.lessonPrice = Math.max(0, v); s.ts = now(); changed(); } renderIncome(); };
+  main.querySelectorAll("[data-gp]").forEach(i => i.onchange = () => { const v = num(i.value); s.groupPrices ||= {};
+    if (i.value.trim() === "" || v == null) delete s.groupPrices[i.dataset.gp]; else s.groupPrices[i.dataset.gp] = Math.max(0, v); s.ts = now(); changed(); renderIncome(); });
+}
+
+// ---------- Настройки ----------
+function renderSettings() {
+  const s = JSON.parse(JSON.stringify(S()));
+  const catOpts = sel => s.categories.map(c => `<option value="${c.id}" ${c.id === sel ? "selected" : ""}>${esc(c.name)}</option>`).join("");
+  const fileCard = hasFS ? `
+    <div class="card"><h3>Файл журнала (синхронизация)</h3>
+      ${fileHandle ? `<p>Подключён файл <b>${esc(fileHandle.name)}</b>${filePerm === "granted" ? " — изменения сохраняются в него автоматически." : " — нужно разрешить доступ."}</p>` : `<p><b>Файл не подключён.</b> Данные пока хранятся только в этом браузере.</p>`}
+      ${fileReadOnly ? `<p style="color:var(--neg)"><b>Файл открыт только для чтения.</b> Нажмите «Выбрать, куда сохранять», укажите тот же journal.json и подтвердите замену. Данные из файла уже объединены с журналом, ничего не потеряется.</p>` : ""}
+      <div class="row">${fileReadOnly ? `<button class="btn pri" id="fixRO">Выбрать, куда сохранять</button>` : ""}${fileHandle && filePerm !== "granted" ? `<button class="btn pri" id="grant">Разрешить доступ к файлу</button>` : ""}
+        <button class="btn ${fileHandle ? "" : "pri"}" id="fOpen">Открыть существующий journal.json</button><button class="btn" id="fNew">Создать новый файл</button></div>
+      <p class="hint">Положите файл journal.json в папку, которую синхронизирует Nextcloud, и подключите его на компьютере и на телефоне. Если телефон откроет файл только для чтения, программа сама предложит выбрать место для сохранения: укажите тот же journal.json и согласитесь на замену (данные из него к этому моменту уже забраны). «Создать новый файл» используйте только для первого файла — поверх существующего он запишет данные только из этого устройства. Программа сама объединяет изменения с обоих устройств: для каждой отметки остаётся более свежая правка.</p></div>`
+    : `<div class="card"><h3>Файл журнала</h3><p>Этот браузер не умеет работать с файлами напрямую, поэтому данные хранятся в браузере. Для синхронизации сохраняйте и загружайте файл вручную (кнопки ниже) или откройте журнал в Chrome или Edge.</p></div>`;
+  const th = (() => { try { return localStorage.getItem("tj-theme") || ""; } catch (e) { return ""; } })();
+  const ghCard = `<div class="card"><h3>Синхронизация через GitHub</h3>
+    ${ghOn() ? `<p>Подключено к <b>${esc(gh.repo)}</b>. Изменения отправляются сами через пару секунд после правки, а изменения с других устройств подтягиваются при открытии и каждые 20 секунд.
+      ${ghState.last ? `<br><span class="hint">Последняя синхронизация: ${ghState.last.toLocaleTimeString("ru-RU")}</span>` : ""}</p>
+      ${ghState.err ? `<p style="color:var(--neg)"><b>${esc(ghState.err)}</b></p>` : ""}
+      <div class="row"><button class="btn pri" id="ghNow">Синхронизировать сейчас</button><button class="btn" id="ghKey">Заменить ключ</button><button class="btn dang" id="ghOff">Отключить</button></div>`
+    : `<p>Журнал будет сам хранить данные в вашем приватном репозитории на GitHub и синхронизироваться между телефоном и компьютером.</p>
+      <label>Репозиторий для данных</label><input type="text" id="ghRepo" value="${esc(gh?.repo || "Vladimir72772/teacher-journal-data")}" style="width:100%">
+      <label>Ключ доступа (fine-grained token)</label><input type="password" id="ghTok" autocomplete="off" placeholder="github_pat_…" style="width:100%">
+      <div class="row" style="margin-top:10px"><button class="btn pri" id="ghOn">Подключить</button></div>
+      <details style="margin-top:10px"><summary class="hint" style="cursor:pointer">Как получить ключ доступа</summary><ol class="hint">
+        <li>На github.com: аватарка → Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token.</li>
+        <li>Token name — любое, например «журнал». Expiration — No expiration (или год).</li>
+        <li>Repository access → Only select repositories → выберите <b>teacher-journal-data</b>.</li>
+        <li>Permissions → Repository permissions → Contents → <b>Read and write</b>.</li>
+        <li>Generate token, скопируйте ключ (начинается с github_pat_) и вставьте сюда. Сделайте то же на втором устройстве (можно тем же ключом).</li></ol></details>`}
+    <p class="hint">Ключ хранится только в этом браузере и не попадает в данные журнала. Никому его не пересылайте.</p></div>`;
+  const incCard = pinSet() ? `<div class="card"><h3>🔒 Доход</h3><p>Вкладка «Доход» скрыта PIN-кодом.</p><button class="btn pri" id="incOpen">Открыть «Доход»</button>
+    <span class="hint">Если забыли PIN, его можно сбросить ключом GitHub: </span><button class="btn flat" id="pinReset">Сбросить PIN</button></div>` : "";
+  main.innerHTML = `<div class="pad">
+    ${incCard}
+    ${ghCard}
+    <div class="card"><h3>Оформление</h3><div class="seg" id="theme">${[["", "Как в системе"], ["light", "Светлая"], ["dark", "Тёмная"]].map(([v, n]) => `<button data-th="${v}" class="${th === v ? "on" : ""}">${n}</button>`).join("")}</div></div>
+    ${ghOn() ? "" : fileCard}
+    <div class="card"><h3>Резервная копия и объединение</h3><div class="row">
+      <button class="btn" id="dl">Скачать journal.json</button><label class="btn" style="margin:0">Объединить с файлом…<input type="file" id="imp" accept=".json,application/json" hidden></label></div>
+      <p class="hint">«Объединить» подходит и для конфликтных копий Nextcloud (journal (conflicted copy …).json): ничего не потеряется.</p></div>
+    <div class="card"><h3>Баллы за семестр</h3>
+      <div class="row"><span class="grow">Максимум за текущую работу</span><input class="num" id="cwm" value="${fmt(s.courseworkMax)}"></div>
+      <div class="row" style="margin-top:6px"><span class="grow">Максимум за итоговую контрольную</span><input class="num" id="exm" value="${fmt(s.examMax)}"></div>
+      <div class="row" style="margin-top:6px"><span class="grow">Баллы за посещение урока (0 — не начислять)</span><input class="num" id="pp" value="${fmt(s.presencePoints)}"></div>
+      <p class="hint">Текущие баллы — сумма категорий (каждая не больше своего лимита), но не больше максимума. Итог = текущие + итоговая контрольная. Баллы за посещение идут в первую категорию за каждый прошедший урок без пропуска.</p></div>
+    <div class="card"><h3>Категории и лимиты</h3><p class="hint">Лимит — сколько баллов максимум даёт категория (0 — без лимита).</p>
+      ${s.categories.map((c, i) => `<div class="row" style="margin-bottom:6px"><input type="text" class="grow" data-cn="${i}" value="${esc(c.name)}"><span class="hint">лимит</span><input class="num" data-cc="${i}" value="${fmt(c.cap)}"><button class="btn flat" data-cd="${i}">✕</button></div>`).join("")}
+      <button class="btn flat" id="addC">＋ Категория</button></div>
+    <div class="card"><h3>Отметки и их стоимость</h3><p class="hint">«Коротко» — что видно в клетке журнала. У числовых отметок баллы вводятся при выставлении, здесь — только максимум.</p>
+      ${s.markTypes.map((t, i) => `<div class="mt"><div class="row"><input type="text" style="width:62px;text-align:center;font-weight:700" data-ms="${i}" value="${esc(t.short)}" maxlength="6">
+        <input type="text" class="grow" data-mn="${i}" value="${esc(t.name)}"><button class="btn flat" data-mu="${i}">↑</button><button class="btn flat" data-md="${i}">✕</button></div>
+        <div class="row" style="margin-top:6px"><select data-mc="${i}">${catOpts(t.category)}</select>
+        <label><input type="checkbox" data-mnum="${i}" ${t.numeric ? "checked" : ""}> числовая</label>
+        <span>${t.numeric ? "макс." : "баллы"}</span><input class="num" data-mp="${i}" value="${fmt(t.numeric ? t.maxPoints : t.points)}">
+        <label><input type="checkbox" data-mab="${i}" ${t.absence ? "checked" : ""}> пропуск</label>
+        ${t.absence ? `<label><input type="checkbox" data-mex="${i}" ${t.excused ? "checked" : ""}> уважительный</label>` : ""}</div></div>`).join("")}
+      <button class="btn flat" id="addT">＋ Тип отметки</button></div>
+    <div class="card"><h3>Перевод баллов в оценку</h3>
+      ${s.gradeScale.map((gr, i) => `<div class="row" style="margin-bottom:6px">от <input class="num" data-gm="${i}" value="${fmt(gr.min)}"> баллов — оценка <input type="text" style="width:70px;text-align:center" data-gg="${i}" value="${esc(gr.grade)}"><button class="btn flat" data-gd="${i}">✕</button></div>`).join("")}
+      <button class="btn flat" id="addG">＋ Порог</button></div>
+    <div class="row" style="justify-content:center;margin-bottom:30px"><button class="btn" id="reset">Вернуть стандартные отметки</button><button class="btn pri" id="save">Сохранить настройки</button></div></div>`;
+  const $ = q => main.querySelector(q), $$ = q => main.querySelectorAll(q);
+  if ($("#incOpen")) $("#incOpen").onclick = () => unlockIncome(() => { ui.tab = "income"; render(); });
+  if ($("#pinReset")) $("#pinReset").onclick = () => {
+    if (!ghOn()) return toast("Сброс работает только при подключённом GitHub на этом устройстве.");
+    pinDlg("Сброс PIN", "Вставьте ваш ключ доступа GitHub (тот же, что подключён на этом устройстве).", async v => {
+      if (v !== gh.token) return "Ключ не совпадает";
+      delete S().incomePin; S().ts = now(); changed(); render(); toast("PIN убран"); return true;
+    });
+  };
+  if ($("#ghOn")) $("#ghOn").onclick = async () => {
+    const repo = $("#ghRepo").value.trim().replace(/^https?:\/\/github\.com\//, "").replace(/\.git$|\/$/g, ""), token = $("#ghTok").value.trim();
+    if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) return toast("Репозиторий пишется как владелец/название, например Vladimir72772/teacher-journal-data");
+    if (!token) return toast("Вставьте ключ доступа");
+    gh = {repo, path: "journal.json", token}; ghState.err = ""; ghState.last = null;
+    $("#ghOn").disabled = true; $("#ghOn").textContent = "Проверяю…";
+    await ghSync();
+    if (ghState.err || !ghState.last) { const err = ghState.err || "Нет связи с GitHub"; gh = null; ghState.err = ""; renderSettings(); toast(err); return; }
+    ghSave(); toast("Подключено. Данные этого устройства объединены с репозиторием."); render();
+  };
+  if ($("#ghNow")) $("#ghNow").onclick = async () => { ghState.err = ""; await ghSync(); renderSettings(); };
+  if ($("#ghKey")) $("#ghKey").onclick = () => pinDlg("Новый ключ доступа", "Вставьте новый ключ (github_pat_…)", async v => {
+    if (!v) return "Пусто"; const old = gh.token; gh.token = v; ghState.err = ""; await ghSync();
+    if (ghState.err) { const e = ghState.err; gh.token = old; ghState.err = ""; return e; }
+    ghSave(); renderSettings(); return true; });
+  if ($("#ghOff")) $("#ghOff").onclick = () => confirmDlg("Отключить GitHub?", "Данные останутся в этом браузере и в репозитории, но перестанут синхронизироваться на этом устройстве.", () => {
+    gh = null; ghSave(); ghState.err = ""; render(); });
+  if (hasFS && !ghOn()) { if ($("#fixRO")) $("#fixRO").onclick = fixReadOnly; $("#fOpen").onclick = () => connectFile(false); $("#fNew").onclick = () => connectFile(true); if ($("#grant")) $("#grant").onclick = grantFile; }
+  $("#dl").onclick = downloadJson;
+  $$("[data-th]").forEach(b => b.onclick = () => { try { localStorage.setItem("tj-theme", b.dataset.th); } catch (e) {} applyTheme(); renderSettings(); });
+  $("#imp").onchange = e => { if (e.target.files[0]) importJson(e.target.files[0]); };
+  // все поля пишем в копию s; «Сохранить» применяет
+  const read = () => {
+    s.courseworkMax = num($("#cwm").value) ?? 70; s.examMax = num($("#exm").value) ?? 30; s.presencePoints = num($("#pp").value) ?? 0;
+    $$("[data-cn]").forEach(e => s.categories[e.dataset.cn].name = e.value.trim() || "Категория");
+    $$("[data-cc]").forEach(e => s.categories[e.dataset.cc].cap = num(e.value) ?? 0);
+    $$("[data-ms]").forEach(e => s.markTypes[e.dataset.ms].short = e.value.trim() || "?");
+    $$("[data-mn]").forEach(e => s.markTypes[e.dataset.mn].name = e.value.trim() || "Отметка");
+    $$("[data-mc]").forEach(e => s.markTypes[e.dataset.mc].category = e.value);
+    $$("[data-mnum]").forEach(e => s.markTypes[e.dataset.mnum].numeric = e.checked);
+    $$("[data-mp]").forEach(e => { const t = s.markTypes[e.dataset.mp]; const v = num(e.value) ?? 0; if (t.numeric) t.maxPoints = v; else t.points = v; });
+    $$("[data-mab]").forEach(e => s.markTypes[e.dataset.mab].absence = e.checked);
+    $$("[data-mex]").forEach(e => s.markTypes[e.dataset.mex].excused = e.checked);
+    $$("[data-gm]").forEach(e => s.gradeScale[e.dataset.gm].min = num(e.value) ?? 0);
+    $$("[data-gg]").forEach(e => s.gradeScale[e.dataset.gg].grade = e.value.trim());
+  };
+  const apply = () => { read(); s.ts = now(); db.settings = s; changed(); };
+  const rerender = () => { apply(); renderSettings(); };
+  $("#save").onclick = () => { apply(); toast("Настройки сохранены, баллы пересчитаны"); render(); };
+  $$("[data-mnum],[data-mab]").forEach(e => e.onchange = rerender);
+  $("#addC").onclick = () => { read(); s.categories.push({id: uid(), name: "Новая категория", cap: 0}); db.settings = {...s, ts: now()}; changed(); renderSettings(); };
+  $$("[data-cd]").forEach(b => b.onclick = () => { read(); const c = s.categories[b.dataset.cd];
+    if (s.markTypes.some(t => t.category === c.id)) return toast("Сначала перенесите отметки этой категории в другую");
+    s.categories.splice(b.dataset.cd, 1); db.settings = {...s, ts: now()}; changed(); renderSettings(); });
+  $("#addT").onclick = () => { read(); s.markTypes.push({id: uid(), name: "Новая отметка", short: "?", category: s.categories[0]?.id || "", points: 1, numeric: false, maxPoints: 0, absence: false, excused: false}); db.settings = {...s, ts: now()}; changed(); renderSettings(); };
+  $$("[data-mu]").forEach(b => b.onclick = () => { read(); const i = +b.dataset.mu; if (i > 0) { [s.markTypes[i - 1], s.markTypes[i]] = [s.markTypes[i], s.markTypes[i - 1]]; db.settings = {...s, ts: now()}; changed(); renderSettings(); } });
+  $$("[data-md]").forEach(b => b.onclick = () => confirmDlg("Удалить тип отметки?", `Уже выставленные «${s.markTypes[b.dataset.md].name}» перестанут учитываться.`, () => {
+    read(); s.markTypes.splice(b.dataset.md, 1); db.settings = {...s, ts: now()}; changed(); renderSettings(); }));
+  $("#addG").onclick = () => { read(); s.gradeScale.push({min: 0, grade: ""}); db.settings = {...s, ts: now()}; changed(); renderSettings(); };
+  $$("[data-gd]").forEach(b => b.onclick = () => { read(); s.gradeScale.splice(b.dataset.gd, 1); db.settings = {...s, ts: now()}; changed(); renderSettings(); });
+  $("#reset").onclick = () => confirmDlg("Вернуть стандартные настройки?", "Типы отметок, категории и шкала станут как при первом запуске.", () => {
+    db.settings = {...defaultSettings(), ts: now()}; changed(); renderSettings(); });
+}
+
+function applyTheme() {
+  let t = ""; try { t = localStorage.getItem("tj-theme") || ""; } catch (e) {}
+  const dark = t === "dark" || (t !== "light" && matchMedia("(prefers-color-scheme: dark)").matches);
+  if (dark) document.documentElement.dataset.theme = "dark"; else delete document.documentElement.dataset.theme;
+  document.getElementById("themeColor").content = dark ? "#262D45" : "#3949AB";
+}
+matchMedia("(prefers-color-scheme: dark)").addEventListener?.("change", applyTheme);
+applyTheme();
+// Установка на телефон как приложение (когда журнал открыт с сайта, например GitHub Pages)
+if (/^https?:$/.test(location.protocol)) {
+  const ln = (rel, href) => { const l = document.createElement("link"); l.rel = rel; l.href = href; document.head.appendChild(l); };
+  ln("manifest", "manifest.webmanifest"); ln("icon", "icon-192.png"); ln("apple-touch-icon", "icon-192.png");
+  if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost")) navigator.serviceWorker.register("sw.js").catch(() => {});
+}
+render();
+initFile();
+if (ghOn()) ghSync();
+</script>
+</body>
+</html>
