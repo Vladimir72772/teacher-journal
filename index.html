@@ -479,6 +479,12 @@ function ghFetch(opts = {}) {
 }
 async function ghError(r) {
   let msg = ""; try { msg = (await r.json()).message || ""; } catch (e) {}
+  if (r.status === 404) {   // уточняем: ключ не видит репозиторий или репозиторий пустой
+    let see = false; try { see = (await fetch(`https://api.github.com/repos/${gh.repo}`, {cache: "no-store", headers: {Authorization: "Bearer " + gh.token, Accept: "application/vnd.github+json"}})).ok; } catch (e) {}
+    const e = new Error(see ? "Ключ видит репозиторий, но не может записать файл. Если репозиторий совсем пустой, создайте в нём любой файл (например README) и попробуйте снова."
+      : "Ключ не даёт доступа к " + gh.repo + ". При создании ключа выберите Repository access → Only select repositories → teacher-journal-data, и Contents: Read and write.");
+    e.status = 404; return e;
+  }
   const e = new Error(
     r.status === 401 ? "GitHub не принял ключ доступа: он неверный или истёк. Создайте новый и вставьте в «Настройках»." :
     r.status === 403 && /rate limit/i.test(msg) ? "GitHub временно ограничил число запросов, попробую позже." :
