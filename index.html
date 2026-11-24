@@ -132,6 +132,20 @@ table.sum{border-collapse:collapse;background:var(--card);min-width:100%}
 .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
 .kpi{background:var(--alt);border:1px solid var(--line);border-radius:10px;padding:10px 12px}
 .kpi b{display:block;font-size:22px}
+.grid td.wc{user-select:text;cursor:text;padding:0;min-width:54px;height:40px;font-weight:600;font-size:14px}
+.grid td.wc input.wi{width:100%;height:100%;min-width:50px;border:0;background:transparent;text-align:center;font:inherit;padding:0 2px}
+.grid td.wc input.wi:focus{outline:2px solid var(--primary);outline-offset:-2px;background:var(--input)}
+.grid td.wc.w-full{background:var(--okbg)!important;color:var(--pos)}
+.grid td.wc.w-part{background:var(--exc)!important}
+.grid td.wc.w-zero{background:var(--abs)!important;color:var(--neg)}
+.grid td.wc.w-abs{opacity:.4}
+.grid td.rs,.grid td.rp,.grid td.rt,.grid td.rg{padding:0 8px;text-align:center;white-space:nowrap;border-left:1px solid var(--line)}
+.grid tfoot th,.grid tfoot td{background:var(--head);position:sticky;bottom:0;z-index:1}
+.bar2{height:7px;background:var(--line);border-radius:4px;overflow:hidden;margin-top:3px}
+.bar2 i{display:block;height:100%;background:var(--accent)}
+.bar2 i.neg{background:#E53935}.bar2 i.mid{background:#F9A825}.bar2 i.pos{background:#43A047}
+.bar2 i.g5{background:#2E7D32}.bar2 i.g4{background:#558B2F}.bar2 i.g3{background:#EF6C00}.bar2 i.g2{background:#C62828}
+.plan td.neg{color:var(--neg);font-weight:700}.plan td.mid{color:#B28704;font-weight:700}.plan td.pos{color:var(--pos);font-weight:700}
 .seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
 .seg button{border:0;background:var(--card);padding:8px 12px;cursor:pointer}
 .seg button.on{background:var(--accent);color:#fff}
@@ -148,6 +162,7 @@ table.sum{border-collapse:collapse;background:var(--card);min-width:100%}
   <button data-tab="journal">Журнал</button>
   <button data-tab="lessons">Уроки</button>
   <button data-tab="students">Ученики</button>
+  <button data-tab="works">Работы</button>
   <button data-tab="summary">Итоги</button>
   <button data-tab="plan">План баллов</button>
   <button data-tab="income">Доход</button>
@@ -172,12 +187,11 @@ const ruDate = (iso, opts) => new Date(iso + "T12:00:00").toLocaleDateString("ru
 function defaultSettings() {
   const mt = (id, name, short, category, points, extra = {}) => ({id, name, short, category, points, numeric: false, maxPoints: 0, absence: false, excused: false, ...extra});
   return {
-    ts: 0, presenceAdded: true, extraRenamed: true, lessonPrice: 2000, groupPrices: {}, courseworkMax: 70, examMax: 30, presencePoints: 0,
+    ts: 0, presenceAdded: true, extraRenamed: true, worksScheme: true, rkWeight: 10, lessonPrice: 2000, groupPrices: {}, courseworkMax: 70, examMax: 30, presencePoints: 0,
     categories: [
       {id: "attendance", name: "Посещаемость", cap: 0},
-      {id: "classwork", name: "Работа на уроке", cap: 20},
-      {id: "homework", name: "Доп. задания", cap: 20},
-      {id: "tests", name: "Контрольные и модули", cap: 30},
+      {id: "classwork", name: "Работа на уроке", cap: 30},
+      {id: "tests", name: "Рубежные контроли (РК)", cap: 40},
     ],
     markTypes: [
       mt("present", "Присутствовал", "✓", "attendance", 0, {presence: true}),
@@ -186,12 +200,6 @@ function defaultSettings() {
       mt("late", "Опоздание", "ОП", "attendance", 0),
       mt("board", "Работа у доски", "Д", "classwork", 3),
       mt("desk", "Работа за партой", "П", "classwork", 1),
-      mt("bad", "Полное безобразие", "Б", "classwork", -3),
-      mt("hw_ok", "Доп. задание выполнено", "Доп", "homework", 2),
-      mt("hw_part", "Доп. задание частично", "Доп½", "homework", 1),
-      mt("hw_no", "Доп. задание не выполнено", "Доп0", "homework", 0),
-      mt("test", "Контрольная работа", "КР", "tests", 0, {numeric: true, maxPoints: 10}),
-      mt("module", "Модуль / рубежный контроль", "РК", "tests", 0, {numeric: true, maxPoints: 15}),
     ],
     gradeScale: [{min: 85, grade: "5"}, {min: 70, grade: "4"}, {min: 50, grade: "3"}, {min: 0, grade: "2"}],
   };
@@ -222,6 +230,23 @@ function ensureSettings() {
   }
   if (s.lessonPrice == null) s.lessonPrice = 2000;
   s.groupPrices ||= {};
+  // Новая схема: нет домашних/доп. заданий, из отметок работы остались только доска и парта,
+  // а контрольные (РК) считаются в процентах во вкладке «Работы». Сами отметки в данных не удаляются:
+  // просто перестают показываться и считаться.
+  if (!s.worksScheme) {
+    const gone = ["hw_ok", "hw_part", "hw_no", "bad", "test", "module"];
+    s.rkWeight = s.markTypes.find(t => t.id === "module")?.maxPoints || 10;
+    s.markTypes = s.markTypes.filter(t => !gone.includes(t.id));
+    s.categories = s.categories.filter(c => c.id !== "homework" || s.markTypes.some(t => t.category === c.id));
+    const tc = s.categories.find(c => c.id === "tests");
+    if (tc && tc.name === "Контрольные и модули") tc.name = "Рубежные контроли (РК)";
+    if (s.plan?.rows) {
+      s.plan.rows = s.plan.rows.filter(r => r.category !== "homework" && !/^hw_/.test(r.type || ""));
+      for (const r of s.plan.rows) if (r.type === "module" || r.type === "test") r.type = "works";
+    }
+    s.worksScheme = true;
+  }
+  if (s.rkWeight == null) s.rkWeight = 10;
 }
 
 function loadLocal() {
@@ -251,8 +276,10 @@ function mergeDb(into, other) {
     let g = into.groups[gid];
     if (!g) { into.groups[gid] = og; ch = true; continue; }
     if ((og.ts || 0) > (g.ts || 0)) { g.name = og.name; g.deleted = og.deleted; g.ts = og.ts; ch = true; }
-    g.students ||= {}; g.lessons ||= {}; g.marks ||= {}; g.exam ||= {};
+    g.students ||= {}; g.lessons ||= {}; g.marks ||= {}; g.exam ||= {}; g.works ||= {}; g.results ||= {};
     ch = mergeMap(g.students, og.students) || ch;
+    ch = mergeMap(g.works, og.works) || ch;
+    for (const wid in og.results || {}) { g.results[wid] ||= {}; ch = mergeMap(g.results[wid], og.results[wid]) || ch; }
     ch = mergeMap(g.lessons, og.lessons) || ch;
     ch = mergeMap(g.exam, og.exam) || ch;
     for (const lid in og.marks || {}) { g.marks[lid] ||= {}; ch = mergeMap(g.marks[lid], og.marks[lid]) || ch; }
@@ -278,8 +305,9 @@ function cellMarks(g, lid, sid) { const c = cellOf(g, lid, sid); return c ? c.m 
 const isAtt = t => !!t && (t.absence || t.presence);
 function cellHasAtt(m) { return m.some(x => isAtt(typeOf(x.t))); }
 function cellText(m) {
+  m = m.filter(x => typeOf(x.t));                                // отметки удалённых типов не показываем
   if (m.length > 1) m = m.filter(x => !typeOf(x.t)?.presence);  // «✓» видно, только если других отметок нет
-  return m.map(x => { const t = typeOf(x.t); return t ? t.short + (t.numeric && x.v != null ? fmt(x.v) : "") : "?"; }).join(" "); }
+  return m.map(x => { const t = typeOf(x.t); return t.short + (t.numeric && x.v != null ? fmt(x.v) : ""); }).join(" "); }
 function cellPoints(m) { let s = 0; for (const x of m) { const t = typeOf(x.t); if (t) s += t.numeric ? (x.v || 0) : t.points; } return s; }
 function cellAbsence(m) { let r = 0; for (const x of m) { const t = typeOf(x.t); if (t && t.absence) r = Math.max(r, t.excused ? 1 : 2); } return r; }
 
@@ -331,6 +359,15 @@ function summary(g, sid) {
     const a = cellAbsence(m); if (a === 2) absU++; if (a === 1) absE++;
     if (l.date <= today) { past++; if (!a) attended++; if (!a && s.presencePoints && presCat) raw[presCat] = (raw[presCat] || 0) + s.presencePoints; }
   }
+  // РК: баллы = процент выполнения × вес работы
+  const rk = [];
+  for (const w of workList(g)) {
+    const sc = workScore(g, w, sid);
+    rk.push({w, sc});
+    if (sc) raw.tests = (raw.tests || 0) + sc.pts;
+  }
+  const rkDone = rk.filter(x => x.sc && workWeight(x.w) > 0);
+  const rkAvg = rkDone.length ? rkDone.reduce((a, x) => a + x.sc.pct, 0) / rkDone.length : null;
   let cw = 0; const cats = [];
   for (const c of s.categories) {
     const r = raw[c.id] || 0, v = c.cap > 0 ? Math.min(c.cap, r) : r;
@@ -342,7 +379,23 @@ function summary(g, sid) {
   const exam = hasExam ? Math.min(e.v, s.examMax) : 0, total = cw + exam;
   const scale = [...s.gradeScale].sort((a, b) => b.min - a.min);
   const grade = (scale.find(x => total + 1e-9 >= x.min) || {}).grade || "";
-  return {cats, cw, cwRaw, exam, hasExam, total, grade, absU, absE, past, attended};
+  return {cats, cw, cwRaw, exam, hasExam, total, grade, absU, absE, past, attended, rk, rkAvg};
+}
+// ---------- РК (работы): модель ----------
+const workList = g => Object.values(g.works || {}).filter(w => !w.deleted).sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : ((a.ts || 0) - (b.ts || 0)));
+const workMax = w => w.tasks && w.tasks.length ? Math.round(w.tasks.reduce((a, t) => a + (t.max || 0), 0) * 100) / 100 : (w.max || 0);
+const workWeight = w => w.weight != null ? w.weight : (S().rkWeight ?? 10);
+const gradeOfPct = p => ([...S().gradeScale].sort((a, b) => b.min - a.min).find(x => p + 1e-9 >= x.min) || {}).grade || "";
+// Результат ученика за работу: сумма баллов, процент выполнения и баллы в итог (процент × вес). null — не проверен или не писал.
+function workScore(g, w, sid) {
+  const c = (g.results?.[w.id] || {})[sid]; if (!c || c.abs) return null;
+  const max = workMax(w); if (!(max > 0)) return null;
+  let sum = 0, any = false;
+  if (w.tasks && w.tasks.length) w.tasks.forEach((t, i) => { const v = c.p?.[i]; if (v != null) { any = true; sum += Math.min(Math.max(v, 0), t.max); } });
+  else if (c.t != null) { any = true; sum = Math.min(Math.max(c.t, 0), max); }
+  if (!any) return null;
+  const pct = sum / max * 100;
+  return {sum, max, pct, pts: pct / 100 * workWeight(w)};
 }
 const gradeColor = g => ({"5": "#2E7D32", "4": "#558B2F", "3": "#EF6C00", "2": "#C62828"}[g] || "#455A64");
 const ptsCls = p => p > 0 ? "pos" : p < 0 ? "neg" : "";
@@ -643,7 +696,7 @@ function newGroupDlg(copyFrom) {
   (m, close) => {
     m.querySelector("#nm").focus();
     m.querySelector("#ok").onclick = () => {
-      const g = {id: uid(), name: m.querySelector("#nm").value.trim() || "Новая группа", ts: now(), students: {}, lessons: {}, marks: {}, exam: {}};
+      const g = {id: uid(), name: m.querySelector("#nm").value.trim() || "Новая группа", ts: now(), students: {}, lessons: {}, marks: {}, exam: {}, works: {}, results: {}};
       const src = db.groups[m.querySelector("#cp").value];
       if (src) for (const s of students(src)) { const id = uid(); g.students[id] = {id, name: s.name, note: s.note || "", ts: now()}; }
       db.groups[g.id] = g; ui.group = g.id; localStorage.setItem("tj-group", g.id);
@@ -665,9 +718,10 @@ function render() {
     main.querySelector("#ng").onclick = () => newGroupDlg();
     return;
   }
-  ({journal: renderJournal, lessons: renderLessons, students: renderStudents, summary: renderSummary, plan: renderPlan, income: renderIncome, settings: renderSettings})[ui.tab](g);
+  ({journal: renderJournal, lessons: renderLessons, students: renderStudents, works: renderWorks, summary: renderSummary, plan: renderPlan, income: renderIncome, settings: renderSettings})[ui.tab](g);
 }
 document.querySelectorAll("#tabs button").forEach(b => b.onclick = () => {
+  if (b.dataset.tab === "works" && ui.tab === "works") ui.work = null;
   if (ui.tab === "income" && b.dataset.tab !== "income" && pinSet()) incomeUnlocked = false;   // ушли из «Дохода» — снова закрыт
   ui.tab = b.dataset.tab; render();
 });
@@ -785,7 +839,7 @@ function lessonMenu(g, lid) {
   const present = st.filter(s => !cellAbsence(cellMarks(g, lid, s.id)));
   const btn = t => `<button class="mk" data-k="${t.id}"><b>${esc(t.short)}</b> ${esc(t.name)}</button>`;
   modal(`<div class="hd"><div class="t"><b>${ruDate(l.date, {day: "numeric", month: "long", weekday: "short"})}</b><span class="hint">${esc(l.topic)}</span></div></div>
-    <div class="bd"><button class="btn" id="ed" style="width:100%">Изменить урок (тема, задание, дата, оплата)</button>
+    <div class="bd"><button class="btn" id="ed" style="width:100%">Изменить урок (тема, дата, оплата)</button>
     <label style="margin-top:10px;color:var(--text);font-size:15px"><input type="checkbox" id="me" ${byMe(l) ? "checked" : ""}> Провёл я${moneyHidden() ? "" : " — " + rub(lessonPrice(g, l))}</label>
     ${pres ? `<button class="btn pri" id="allPres" style="width:100%;margin-top:10px" ${noAtt ? "" : "disabled"}>✓ Все остальные присутствовали (${noAtt})</button>
       <div class="hint">Поставит «${esc(pres.short)}» всем, у кого ещё нет отметки о посещении. Сначала отметьте Н и УП, потом нажмите эту кнопку.</div>` : ""}
@@ -882,7 +936,6 @@ function lessonDlg(g, lid) {
   modal(`<div class="hd"><div class="t"><b>${lid ? "Урок" : "Новый урок"}</b></div></div><div class="bd">
     <label>Дата</label><input type="date" id="d" value="${l.date}">
     <label>Тема урока</label><input type="text" id="tp" value="${esc(l.topic)}" placeholder="Например: Квадратные уравнения">
-    <label>Задание</label><textarea id="hw" rows="3" placeholder="Доп. задание, если есть">${esc(l.homework)}</textarea>
     <label>Заметка (для себя)</label><textarea id="nt" rows="2">${esc(l.note)}</textarea>
     <div class="row" style="margin-top:12px"><label style="margin:0;color:var(--text);font-size:15px" class="grow"><input type="checkbox" id="me" ${byMe(l) ? "checked" : ""}> Провёл я (оплачивается)</label>
       ${moneyHidden() ? "" : `<span class="hint">цена</span><input class="num" style="width:90px" inputmode="numeric" id="pr" value="${l.price != null ? fmt(l.price) : ""}" placeholder="${fmt(groupPrice(g.id))}"><span>₽</span>`}</div>
@@ -894,7 +947,7 @@ function lessonDlg(g, lid) {
       const id = lid || uid();
       const x = (g.lessons[id] ||= {id});
       Object.assign(x, {date: m.querySelector("#d").value || todayIso(), topic: m.querySelector("#tp").value.trim(),
-        homework: m.querySelector("#hw").value.trim(), note: m.querySelector("#nt").value.trim(), ts: now()});
+        note: m.querySelector("#nt").value.trim(), ts: now()});
       const pi = m.querySelector("#pr");
       if (pi) { const pr = num(pi.value); if (pi.value.trim() !== "" && pr != null) x.price = Math.max(0, pr); else delete x.price; }
       if (m.querySelector("#me").checked) delete x.byMe; else x.byMe = false;
@@ -995,6 +1048,8 @@ function studentCard(g, sid) {
     <div class="row"><b class="grow">Текущие баллы</b><b>${fmt(r.cw)} / ${fmt(st.courseworkMax)}</b></div>
     ${r.cwRaw !== r.cw ? `<div class="hint">Набрано ${fmt(r.cwRaw)}, засчитано не больше ${fmt(st.courseworkMax)}</div>` : ""}
     <div class="row" style="margin-top:8px"><b class="grow">Итоговая контрольная</b><input class="num" inputmode="decimal" id="ex" value="${r.hasExam ? fmt(r.exam) : ""}" placeholder="—"> / ${fmt(st.examMax)}</div>
+    ${r.rk.length ? `<div class="cat">Контрольные (РК)</div>${r.rk.map(y => `<div class="row" style="margin:4px 0"><span class="grow">${esc(y.w.name)} <span class="hint">${ruDate(y.w.date, {day: "numeric", month: "short"})}</span></span>
+      ${y.sc ? `<span class="hint">${fmt(y.sc.sum)} из ${fmt(y.sc.max)}</span><b>${pctTxt(y.sc.pct)}</b><span class="grade" style="background:${gradeColor(gradeOfPct(y.sc.pct))};min-width:0;padding:1px 7px">${esc(gradeOfPct(y.sc.pct))}</span><b style="width:44px;text-align:right">${fmt(r1(y.sc.pts))}</b>` : `<span class="hint">нет результата</span>`}</div>`).join("")}` : ""}
     <div class="hint" style="margin-top:8px">Пропуски: по неуважительной — ${r.absU}, по уважительной — ${r.absE} (прошло уроков: ${r.past})</div>
     <label>Заметка</label><textarea id="nt" rows="2" style="width:100%">${esc(s.note)}</textarea>
     <div class="cat">История отметок</div>
@@ -1016,6 +1071,357 @@ function setExam(g, sid, text) {
   if ((cur ? cur.v ?? null : null) === (v == null ? null : Math.min(Math.max(v, 0), S().examMax))) return;
   g.exam[sid] = v == null ? {ts: now()} : {v: Math.min(Math.max(v, 0), S().examMax), ts: now()};
   changed();
+}
+
+// ---------- Работы (РК): баллы по заданиям и статистика выполнения ----------
+const VERDICTS = [[40, "проблема", "neg"], [70, "средне", "mid"], [101, "хорошо", "pos"]];
+const verdictOf = p => p == null ? null : VERDICTS.find(v => p < v[0]);
+const pctTxt = p => p == null ? "—" : Math.round(p) + "%";
+const normName = t => String(t).toLowerCase().replace(/ё/g, "е").replace(/\s+/g, " ").trim();
+const clamp = (v, a, b) => Math.min(Math.max(v, a), b);
+const r1 = v => Math.round(v * 10) / 10;
+
+function setResult(g, wid, sid, mut) {
+  g.results ||= {};
+  const m = (g.results[wid] ||= {});
+  const cur = m[sid] ? JSON.parse(JSON.stringify(m[sid])) : {};
+  mut(cur); cur.ts = now();
+  if (cur.p && !Object.keys(cur.p).length) delete cur.p;
+  m[sid] = (!cur.abs && cur.t == null && !cur.p) ? {ts: cur.ts} : cur;
+  changed();
+}
+const resultOf = (g, wid, sid) => (g.results?.[wid] || {})[sid];
+
+// Вся статистика по одной работе
+function workStats(g, w) {
+  const st = students(g), tasks = w.tasks || [];
+  const rows = st.map(s => ({s, sc: workScore(g, w, s.id), c: resultOf(g, w.id, s.id)}));
+  const done = rows.filter(r => r.sc);
+  const pcts = done.map(r => r.sc.pct).sort((a, b) => a - b), n = pcts.length;
+  const avg = n ? pcts.reduce((a, b) => a + b, 0) / n : null;
+  const median = n ? (n % 2 ? pcts[(n - 1) / 2] : (pcts[n / 2 - 1] + pcts[n / 2]) / 2) : null;
+  const dist = {}; for (const r of done) { const gr = gradeOfPct(r.sc.pct); dist[gr] = (dist[gr] || 0) + 1; }
+  const byScore = [...done].sort((a, b) => b.sc.sum - a.sc.sum);
+  byScore.forEach((r, i) => r.place = i && byScore[i - 1].sc.sum === r.sc.sum ? byScore[i - 1].place : i + 1);
+  const absent = rows.filter(r => r.c && r.c.abs).length;
+  const ts = tasks.map((t, i) => {
+    let cnt = 0, sum = 0, full = 0, zero = 0, partial = 0;
+    for (const r of rows) {
+      const v = r.c && !r.c.abs ? r.c.p?.[i] : null; if (v == null) continue;
+      const x = clamp(v, 0, t.max); cnt++; sum += x;
+      if (x >= t.max) full++; else if (x <= 0) zero++; else partial++;
+    }
+    return {i, max: t.max, part: t.part || "", n: cnt, sum, full, zero, partial, pct: cnt && t.max ? sum / (cnt * t.max) * 100 : null};
+  });
+  const ranked = ts.filter(t => t.pct != null).sort((a, b) => a.pct - b.pct);
+  ranked.forEach((t, k) => t.rank = k + 1);
+  const parts = {};
+  for (const t of ts) if (t.part && t.n) { const p = (parts[t.part] ||= {sum: 0, cap: 0, tasks: 0}); p.sum += t.sum; p.cap += t.n * t.max; p.tasks++; }
+  for (const k in parts) parts[k].pct = parts[k].cap ? parts[k].sum / parts[k].cap * 100 : null;
+  return {rows, done, avg, median, best: n ? pcts[n - 1] : null, worst: n ? pcts[0] : null, dist, absent, tasks: ts, ranked, parts, total: st.length};
+}
+const sameWorks = (g, w) => groups().filter(x => x.id !== g.id).flatMap(x => workList(x).filter(y => normName(y.name) === normName(w.name)).map(y => ({g: x, w: y})));
+
+// ----- список работ -----
+function renderWorks(g) {
+  const w = ui.work && g.works?.[ui.work] && !g.works[ui.work].deleted ? g.works[ui.work] : null;
+  if (!w) { ui.work = null; return renderWorkList(g); }
+  renderWork(g, w);
+}
+function gradeChips(dist) {
+  return [...S().gradeScale].sort((a, b) => b.min - a.min).filter(x => dist[x.grade]).map(x => `<span class="grade" style="background:${gradeColor(x.grade)};min-width:0;padding:1px 7px;font-size:12px">${esc(x.grade)} × ${dist[x.grade]}</span>`).join(" ");
+}
+function renderWorkList(g) {
+  const ws = workList(g), gs = groups();
+  const cards = ws.map(w => {
+    const a = workStats(g, w), others = sameWorks(g, w).map(o => ({g: o.g, a: workStats(o.g, o.w)})).filter(o => o.a.done.length);
+    return `<div class="item wk" data-w="${w.id}" style="align-items:flex-start">
+      <div class="date">${ruDate(w.date, {day: "2-digit", month: "2-digit"})}<small>${ruDate(w.date, {weekday: "short"})}</small></div>
+      <div class="grow"><b style="font-size:17px">${esc(w.name)}</b>
+        <div class="hint">${w.tasks?.length ? w.tasks.length + " зад., " : ""}максимум ${fmt(workMax(w))} б. · в итог ${fmt(workWeight(w))} б.${workWeight(w) === 0 ? " (не учитывается)" : ""}</div>
+        ${a.done.length ? `<div style="margin-top:4px">Проверено <b>${a.done.length}</b> из ${a.total} · средний <b>${pctTxt(a.avg)}</b> · ${gradeChips(a.dist)}</div>` : `<div class="hint" style="margin-top:4px">Баллы ещё не внесены</div>`}
+        ${others.length ? `<div class="hint">Другие группы: ${others.map(o => esc(o.g.name) + " — " + pctTxt(o.a.avg)).join(", ")}</div>` : ""}</div></div>`;
+  }).reverse().join("");
+  // сводная таблица: группы × работы (средний %)
+  const names = [], seen = new Set();
+  for (const gr of gs) for (const w of workList(gr)) { const k = normName(w.name); if (!seen.has(k)) { seen.add(k); names.push({k, label: w.name, date: w.date}); } }
+  names.sort((a, b) => a.date < b.date ? -1 : 1);
+  const cross = gs.length > 1 && names.length ? `<div class="card"><h3>Средний процент по группам</h3><div style="overflow-x:auto"><table class="plan"><thead><tr><th>Группа</th>${names.map(n => `<th>${esc(n.label)}</th>`).join("")}</tr></thead><tbody>
+    ${gs.map(gr => `<tr><td>${esc(gr.name)}</td>${names.map(n => { const w = workList(gr).find(x => normName(x.name) === n.k); const a = w && workStats(gr, w);
+      return `<td>${a && a.done.length ? `<b>${pctTxt(a.avg)}</b> <span class="hint">(${a.done.length})</span>` : `<span class="hint">—</span>`}</td>`; }).join("")}</tr>`).join("")}</tbody></table></div></div>` : "";
+  main.innerHTML = `<div class="pad"><div class="row" style="margin-bottom:10px"><span class="hint grow">Здесь вносятся баллы за каждое задание контрольной. Процент выполнения и баллы в итог считаются сами.</span>
+    <button class="btn pri" id="addW">＋ Работа</button></div>
+    ${cards || `<div class="empty"><b>Работ пока нет</b>Нажмите «＋ Работа», укажите, сколько заданий и по сколько баллов каждое, и вносите результаты учеников.</div>`}
+    ${cross}<div style="height:30px"></div></div>`;
+  main.querySelector("#addW").onclick = () => workDlg(g);
+  main.querySelectorAll(".wk").forEach(e => e.onclick = () => { ui.work = e.dataset.w; ui.workView = "scores"; render(); });
+}
+
+// ----- создание / изменение работы -----
+function expandTokens(text, conv) {
+  const out = [];
+  for (const tok of String(text).trim().split(/[\s;]+/).filter(Boolean)) {
+    const m = tok.match(/^(.+)\*(\d{1,3})$/), cnt = m ? +m[2] : 1, v = m ? m[1] : tok;
+    for (let i = 0; i < cnt; i++) out.push(conv(v));
+  }
+  return out;
+}
+function workDlg(g, wid) {
+  const w0 = wid ? g.works[wid] : null;
+  const init = w0 || {name: "РК " + (workList(g).length + 1), date: todayIso(), tasks: []};
+  const mode0 = w0 && !(w0.tasks && w0.tasks.length) ? "total" : "tasks";
+  const others = []; for (const gr of groups()) for (const x of workList(gr)) if (x.id !== wid) others.push({gr, x});
+  const tasksTxt = (init.tasks || []).map(t => fmt(t.max)).join(" "), partsTxt = (init.tasks || []).some(t => t.part) ? init.tasks.map(t => t.part || "-").join(" ") : "";
+  modal(`<div class="hd"><div class="t"><b>${wid ? "Работа" : "Новая работа"}</b></div></div><div class="bd">
+    ${!wid && others.length ? `<label>Взять за основу (задания и вес)</label><select id="cp" style="width:100%"><option value="">— с нуля —</option>${others.map((o, i) => `<option value="${i}">${esc(o.x.name)} · ${esc(o.gr.name)} · ${ruDate(o.x.date, {day: "2-digit", month: "2-digit"})}</option>`).join("")}</select>` : ""}
+    <label>Название</label><input type="text" id="nm" value="${esc(init.name)}">
+    <label>Дата</label><input type="date" id="dt" value="${init.date}">
+    <label>Сколько баллов идёт в итог (пусто — по умолчанию ${fmt(S().rkWeight ?? 10)})</label><input class="num" inputmode="decimal" id="wt" value="${w0 && w0.weight != null ? fmt(w0.weight) : ""}" placeholder="${fmt(S().rkWeight ?? 10)}" style="width:100px">
+    <label>Как вносить результаты</label><select id="mode" style="width:100%"><option value="tasks" ${mode0 === "tasks" ? "selected" : ""}>По заданиям (видно, какие задания решили)</option><option value="total" ${mode0 === "total" ? "selected" : ""}>Одно число: всего баллов</option></select>
+    <div id="tasksBox"><label>Максимум баллов за каждое задание — через пробел</label>
+      <input type="text" id="tk" value="${esc(tasksTxt)}" placeholder="например: 1*6 2*6 3*5 4*3" style="width:100%">
+      <div class="hint">«1*6» — шесть заданий по 1 баллу. Дробные пишите через запятую: 0,5.</div>
+      <label>Части / блоки (необязательно) — по одной на задание</label>
+      <input type="text" id="pt" value="${esc(partsTxt)}" placeholder="например: A*6 B*6 C*5 D*3" style="width:100%">
+      <div class="hint">По частям считается отдельная статистика.</div></div>
+    <div id="totalBox"><label>Максимум баллов за работу</label><input class="num" inputmode="decimal" id="mx" value="${w0 && w0.max ? fmt(w0.max) : ""}" style="width:100px"></div>
+    <div class="hint" id="info" style="margin-top:8px"></div></div>
+    <div class="ft">${wid ? `<button class="btn dang" id="del" style="margin-right:auto">Удалить</button>` : ""}
+    <button class="btn flat" data-close>Отмена</button><button class="btn pri" id="ok">Сохранить</button></div>`,
+  (m, close) => {
+    const $ = q => m.querySelector(q);
+    const maxes = () => expandTokens($("#tk").value, v => num(v));
+    const info = () => {
+      const tot = $("#mode").value === "total"; $("#tasksBox").style.display = tot ? "none" : ""; $("#totalBox").style.display = tot ? "" : "none";
+      const ms = maxes(), sum = ms.reduce((a, b) => a + (b || 0), 0);
+      $("#info").textContent = tot ? "" : ms.length ? `Заданий: ${ms.length}, максимум: ${fmt(sum)} б.${ms.some(x => !(x > 0)) ? " ⚠ проверьте числа" : ""}` : "";
+    };
+    $("#mode").onchange = info; $("#tk").oninput = info; info();
+    if ($("#cp")) $("#cp").onchange = e => {
+      const o = others[+e.target.value]; if (!o) return;
+      const x = o.x; $("#tk").value = (x.tasks || []).map(t => fmt(t.max)).join(" ");
+      $("#pt").value = (x.tasks || []).some(t => t.part) ? x.tasks.map(t => t.part || "-").join(" ") : "";
+      $("#wt").value = x.weight != null ? fmt(x.weight) : ""; $("#mx").value = x.max ? fmt(x.max) : "";
+      $("#mode").value = x.tasks && x.tasks.length ? "tasks" : "total";
+      if (/^РК \d+$/.test($("#nm").value.trim())) $("#nm").value = x.name;
+      info();
+    };
+    $("#ok").onclick = () => {
+      const name = $("#nm").value.trim(); if (!name) return toast("Укажите название");
+      const tot = $("#mode").value === "total";
+      let tasks = [], max = 0;
+      if (tot) { max = num($("#mx").value); if (!(max > 0)) return toast("Укажите максимум баллов за работу"); }
+      else {
+        const ms = maxes(); if (!ms.length) return toast("Укажите максимум баллов за задания, например 1*6 2*6 3*5");
+        if (ms.some(x => !(x > 0))) return toast("Максимум за каждое задание должен быть больше нуля");
+        const ps = expandTokens($("#pt").value, v => v === "-" ? "" : v);
+        tasks = ms.map((x, i) => ({max: x, part: ps[i] || ""}));
+      }
+      const id = wid || uid(), x = (g.works ||= {})[id] ||= {id};
+      Object.assign(x, {name, date: $("#dt").value || todayIso(), tasks, ts: now()});
+      if (tot) x.max = max; else delete x.max;
+      const wt = num($("#wt").value); if ($("#wt").value.trim() !== "" && wt != null) x.weight = Math.max(0, wt); else delete x.weight;
+      changed(); close(); ui.work = id; if (!wid) ui.workView = "scores"; render();
+    };
+    if (wid) $("#del").onclick = () => confirmDlg("Удалить работу?", "Работа и внесённые баллы исчезнут из журнала и из итогов.", () => {
+      g.works[wid] = {...g.works[wid], deleted: true, ts: now()}; changed(); close(); ui.work = null; render(); });
+  });
+}
+
+// ----- внесение баллов -----
+function renderWork(g, w) {
+  const view = ui.workView || "scores";
+  const head = `<div class="toolbar" style="position:static"><button class="btn flat" id="back">← Все работы</button>
+    <b style="font-size:16px">${esc(w.name)}</b><span class="hint">${ruDate(w.date, {day: "numeric", month: "long"})} · максимум ${fmt(workMax(w))} · в итог ${fmt(workWeight(w))} б.</span>
+    <span class="seg" id="vw" style="margin-left:auto"><button data-v="scores" class="${view === "scores" ? "on" : ""}">Баллы</button><button data-v="stats" class="${view === "stats" ? "on" : ""}">Статистика</button></span>
+    <button class="btn" id="edW">✎ Изменить</button></div>`;
+  main.innerHTML = head + `<div id="wbody"></div>`;
+  main.querySelector("#back").onclick = () => { ui.work = null; render(); };
+  main.querySelector("#edW").onclick = () => workDlg(g, w.id);
+  main.querySelectorAll("#vw button").forEach(b => b.onclick = () => { ui.workView = b.dataset.v; renderWork(g, w); });
+  (view === "stats" ? renderWorkStats : renderWorkScores)(g, w, main.querySelector("#wbody"));
+}
+const cellCls = (v, max) => v == null ? "" : v >= max ? "w-full" : v <= 0 ? "w-zero" : "w-part";
+function renderWorkScores(g, w, box) {
+  const st = students(g), tasks = w.tasks || [], tot = !tasks.length, quick = !!ui.workQuick;
+  const colCount = tot ? 1 : tasks.length;
+  const maxOf = i => tot ? workMax(w) : tasks[i].max;
+  const cellHtml = (s, i) => {
+    const c = resultOf(g, w.id, s.id), v = c && !c.abs ? (tot ? c.t : c.p?.[i]) : null;
+    const inner = quick ? (v == null ? "" : fmt(v)) : `<input class="wi" inputmode="decimal" data-s="${s.id}" data-i="${i}" value="${v == null ? "" : fmt(v)}" ${c && c.abs ? "disabled" : ""}>`;
+    return `<td class="c wc ${cellCls(v, maxOf(i))} ${c && c.abs ? "w-abs" : ""}" data-s="${s.id}" data-i="${i}">${inner}</td>`;
+  };
+  const calcHtml = s => {
+    const c = resultOf(g, w.id, s.id), sc = workScore(g, w, s.id);
+    return `<td class="rs">${sc ? `<b>${fmt(sc.sum)}</b>` : ""}</td><td class="rp">${sc ? pctTxt(sc.pct) : ""}</td><td class="rt">${sc ? fmt(r1(sc.pts)) : ""}</td>
+      <td class="rg">${sc ? `<span class="grade" style="background:${gradeColor(gradeOfPct(sc.pct))};min-width:0;padding:1px 7px">${esc(gradeOfPct(sc.pct))}</span>` : ""}</td>`;
+  };
+  let html = `<div class="row" style="padding:8px 12px"><label class="row" style="margin:0;color:var(--text);font-size:14px"><input type="checkbox" id="qk" ${quick ? "checked" : ""}> Быстрый ввод: касание = ${tot ? "" : "макс. → ½ → 0 → пусто"}</label>
+    <button class="btn" id="paste">📋 Вставить из Excel</button><span class="hint">Пустая клетка — не проверено, в статистику не входит. «н/п» — не писал.</span></div>
+    <div style="overflow:auto;max-height:calc(100dvh - 250px)"><table class="grid" id="wt"><thead><tr><th class="name">Ученик</th><th title="Не писал">н/п</th>
+    ${tot ? `<th>Баллы<small>из ${fmt(workMax(w))}</small></th>` : tasks.map((t, i) => `<th style="cursor:default;min-width:54px">${i + 1}<small>${t.part ? esc(t.part) + " · " : ""}${fmt(t.max)} б.</small></th>`).join("")}
+    <th style="cursor:default">Сумма</th><th style="cursor:default">%</th><th style="cursor:default">В итог</th><th style="cursor:default">Оценка</th></tr></thead><tbody>`;
+  for (const s of st) {
+    const c = resultOf(g, w.id, s.id);
+    html += `<tr data-s="${s.id}"><th class="name">${esc(s.name)}</th><td class="c"><input type="checkbox" class="na" data-s="${s.id}" ${c && c.abs ? "checked" : ""}></td>`;
+    for (let i = 0; i < colCount; i++) html += cellHtml(s, i);
+    html += calcHtml(s) + `</tr>`;
+  }
+  html += `</tbody><tfoot id="wfoot"></tfoot></table></div>`;
+  box.innerHTML = html;
+  const foot = () => {
+    const a = workStats(g, w);
+    box.querySelector("#wfoot").innerHTML = `<tr><th class="name" style="font-size:12px;color:var(--sub)">Решили, %</th><td></td>${(tot ? [{pct: a.avg}] : a.tasks).map(t => `<td class="c" style="font-size:12px;color:var(--sub)">${pctTxt(t.pct)}</td>`).join("")}<td colspan="4" class="hint" style="text-align:left;padding-left:8px">средний ${pctTxt(a.avg)}</td></tr>`;
+  };
+  foot();
+  const refreshRow = sid => {
+    const tr = box.querySelector(`tr[data-s="${sid}"]`), tmp = document.createElement("tbody");
+    tmp.innerHTML = `<tr>${calcHtml(g.students[sid])}</tr>`;
+    ["rs", "rp", "rt", "rg"].forEach(k => tr.querySelector("." + k).innerHTML = tmp.querySelector("." + k).innerHTML);
+    tr.querySelectorAll("td.wc").forEach(td => { const c = resultOf(g, w.id, sid), i = +td.dataset.i, v = c && !c.abs ? (tot ? c.t : c.p?.[i]) : null;
+      td.className = `c wc ${cellCls(v, maxOf(i))} ${c && c.abs ? "w-abs" : ""}`; });
+    foot();
+  };
+  const setVal = (sid, i, v) => setResult(g, w.id, sid, c => {
+    if (tot) { if (v == null) delete c.t; else c.t = v; }
+    else { c.p = c.p || {}; if (v == null) delete c.p[i]; else c.p[i] = v; }
+  });
+  box.querySelector("#qk").onchange = e => { ui.workQuick = e.target.checked; renderWorkScores(g, w, box); };
+  box.querySelector("#paste").onclick = () => pasteDlg(g, w);
+  box.addEventListener("change", e => {
+    const t = e.target;
+    if (t.classList.contains("na")) { setResult(g, w.id, t.dataset.s, c => { if (t.checked) c.abs = true; else delete c.abs; });
+      renderWorkScores(g, w, box); return; }
+    if (!t.classList.contains("wi")) return;
+    const i = +t.dataset.i, txt = t.value.trim(), v = txt === "" ? null : num(txt);
+    if (txt !== "" && (v == null || v < 0)) { toast("Нужно число от 0"); const c = resultOf(g, w.id, t.dataset.s), old = c ? (tot ? c.t : c.p?.[i]) : null; t.value = old == null ? "" : fmt(old); return; }
+    const mx = maxOf(i); let val = v;
+    if (val != null && val > mx) { val = mx; t.value = fmt(mx); toast(`Максимум за это задание — ${fmt(mx)}`); }
+    setVal(t.dataset.s, i, val); refreshRow(t.dataset.s);
+  });
+  box.addEventListener("keydown", e => {
+    const t = e.target; if (!t.classList.contains("wi") || e.key !== "Enter") return;
+    e.preventDefault();
+    const col = [...box.querySelectorAll(`input.wi[data-i="${t.dataset.i}"]:not(:disabled)`)], k = col.indexOf(t);
+    (col[k + (e.shiftKey ? -1 : 1)] || t).focus(); (col[k + (e.shiftKey ? -1 : 1)] || t).select();
+  });
+  box.addEventListener("focusin", e => { if (e.target.classList.contains("wi")) e.target.select(); });
+  box.addEventListener("click", e => {
+    const td = e.target.closest("td.wc"); if (!quick || !td) return;
+    const sid = td.dataset.s, i = +td.dataset.i, c = resultOf(g, w.id, sid); if (c && c.abs) return;
+    const cur = c ? (tot ? c.t : c.p?.[i]) : null, mx = maxOf(i);
+    const next = cur == null ? mx : cur >= mx ? (mx / 2) : cur > 0 && cur < mx ? 0 : null;
+    setVal(sid, i, next); td.textContent = next == null ? "" : fmt(next); refreshRow(sid);
+  });
+}
+
+// вставка таблицы из Excel: ФИО и баллы по заданиям
+function pasteDlg(g, w) {
+  const tasks = w.tasks || [], tot = !tasks.length;
+  modal(`<div class="hd"><div class="t"><b>Вставить из Excel</b></div></div><div class="bd">
+    <div class="hint">Скопируйте в Excel или Google Таблицах строки вида: <b>ФИО</b>, затем ${tot ? "число баллов" : "баллы по заданиям (1, 2, … " + tasks.length + ") в соседних клетках"} — и вставьте сюда. Ученики ищутся по фамилии и имени. Пустая клетка — не проверено.</div>
+    <textarea id="tx" rows="10" style="width:100%;margin-top:8px" placeholder="Иванов Иван\t1\t1\t0,5\t0 …"></textarea><div class="hint" id="res"></div></div>
+    <div class="ft"><button class="btn flat" data-close>Отмена</button><button class="btn pri" id="ok">Загрузить</button></div>`,
+  (m, close) => {
+    const byName = new Map(); for (const s of students(g)) byName.set(normName(s.name), s);
+    const find = nm => {
+      const k = normName(nm); if (byName.has(k)) return byName.get(k);
+      const hits = [...byName].filter(([n]) => n.startsWith(k + " ") || k.startsWith(n + " ")).map(x => x[1]);
+      return hits.length === 1 ? hits[0] : null;
+    };
+    const parse = text => {
+      const out = [];
+      for (const raw of text.split(/\r?\n/)) {
+        const line = raw.replace(/\s+$/, ""); if (!line.trim()) continue;
+        let name, vals;
+        if (line.includes("\t")) { const p = line.split("\t"); name = p[0]; vals = p.slice(1); }
+        else { const mm = line.match(/^(.+?)\s+(-?[\d.,]+(?:[\s;]+-?[\d.,]+)*)$/); if (!mm) { out.push({name: line, vals: [], bad: true}); continue; } name = mm[1]; vals = mm[2].split(/[\s;]+/); }
+        out.push({name: name.replace(/^\s*\d+[.)]\s*/, "").trim(), vals});
+      }
+      return out;
+    };
+    m.querySelector("#ok").onclick = () => {
+      const rows = parse(m.querySelector("#tx").value); let ok = 0; const miss = [];
+      for (const r of rows) {
+        const s = r.bad ? null : find(r.name); if (!s) { miss.push(r.name); continue; }
+        setResult(g, w.id, s.id, c => {
+          if (tot) { const v = num(r.vals[0] ?? ""); if (r.vals[0] != null && String(r.vals[0]).trim() !== "" && v != null) c.t = clamp(v, 0, workMax(w)); }
+          else { c.p = c.p || {}; tasks.forEach((t, i) => { const raw = r.vals[i]; if (raw == null || String(raw).trim() === "") return; const v = num(raw); if (v != null) c.p[i] = clamp(v, 0, t.max); }); }
+          delete c.abs;
+        });
+        ok++;
+      }
+      if (!ok) { m.querySelector("#res").textContent = "Не нашёл ни одного ученика. Проверьте, что в первой колонке ФИО."; return; }
+      close(); render(); toast(`Загружено учеников: ${ok}` + (miss.length ? `. Не найдены: ${miss.slice(0, 4).join(", ")}${miss.length > 4 ? "…" : ""}` : ""));
+    };
+  });
+}
+
+// ----- статистика -----
+function renderWorkStats(g, w, box) {
+  const a = workStats(g, w), tasks = w.tasks || [], tot = !tasks.length;
+  const ws = workList(g), prev = ws[ws.indexOf(w) - 1];
+  const scale = [...S().gradeScale].sort((x, y) => y.min - x.min);
+  const bar = (p, cls) => `<div class="bar2"><i class="${cls || ""}" style="width:${p == null ? 0 : clamp(p, 0, 100)}%"></i></div>`;
+  const vcls = p => (verdictOf(p) || [0, 0, ""])[2];
+  const others = sameWorks(g, w).map(o => ({g: o.g, w: o.w, a: workStats(o.g, o.w)})).filter(o => o.a.done.length);
+  if (!a.done.length) { box.innerHTML = `<div class="empty"><b>Пока нет данных</b>Внесите баллы во вкладке «Баллы» — здесь появится статистика.</div>`; return; }
+  const kpi = (t, v, sub) => `<div class="kpi"><span class="hint">${t}</span><b>${v}</b>${sub ? `<span class="hint">${sub}</span>` : ""}</div>`;
+  let html = `<div class="pad"><div class="card"><div class="kpis">
+    ${kpi("Проверено", a.done.length + " из " + a.total, a.absent ? "не писали: " + a.absent : "")}
+    ${kpi("Средний процент", pctTxt(a.avg), prev ? (() => { const pa = workStats(g, prev); return pa.avg == null ? "" : `${a.avg - pa.avg >= 0 ? "▲" : "▼"} ${Math.abs(Math.round(a.avg - pa.avg))} п.п. к «${esc(prev.name)}»`; })() : "")}
+    ${kpi("Медиана", pctTxt(a.median))}
+    ${kpi("Лучший / худший", pctTxt(a.best) + " / " + pctTxt(a.worst))}
+    ${kpi("Средний балл в итог", fmt(r1(a.done.reduce((x, r) => x + r.sc.pts, 0) / a.done.length)), "из " + fmt(workWeight(w)))}</div></div>
+    <div class="card"><h3>Оценки по проценту выполнения</h3>
+    ${scale.map(x => { const n = a.dist[x.grade] || 0, p = n / a.done.length * 100; return `<div class="row" style="margin:4px 0"><span class="grade" style="background:${gradeColor(x.grade)};min-width:34px;text-align:center">${esc(x.grade)}</span>
+      <div class="grow">${bar(p, "g" + x.grade)}</div><b style="width:90px;text-align:right">${n} · ${Math.round(p)}%</b></div>`; }).join("")}
+    <div class="hint">От ${scale.map(x => x.min + "% — «" + x.grade + "»").join(", от ")}. Пороги меняются в «Настройках».</div></div>`;
+  if (!tot) {
+    const hard = a.ranked.slice(0, 5);
+    html += `<div class="card"><h3>По заданиям</h3>
+      ${hard.length ? `<p>Самые трудные: ${hard.map(t => `<b>№${t.i + 1}</b> (${pctTxt(t.pct)})`).join(", ")}</p>` : ""}
+      <div style="overflow-x:auto"><table class="plan"><thead><tr><th>№</th><th>Часть</th><th>Макс.</th><th>Решили</th><th>Частично</th><th>Не решили</th><th>Проверено</th><th style="min-width:130px">% выполнения</th><th>Трудность</th><th>Вывод</th></tr></thead><tbody>
+      ${a.tasks.map(t => { const v = verdictOf(t.pct); return `<tr><td><b>${t.i + 1}</b></td><td>${esc(t.part)}</td><td>${fmt(t.max)}</td><td>${t.full}</td><td>${t.partial}</td><td>${t.zero}</td><td>${t.n}</td>
+        <td>${t.pct == null ? "—" : `<b>${pctTxt(t.pct)}</b>${bar(t.pct, vcls(t.pct))}`}</td><td>${t.rank ? t.rank + " (1 — труднее всех)" : ""}</td><td class="${v ? v[2] : ""}">${v ? v[1] : ""}</td></tr>`; }).join("")}</tbody></table></div>
+      <div class="hint">«Проблема» — выполнили меньше 40%, «средне» — до 70%, «хорошо» — 70% и выше. Трудность считается по проценту выполнения задания среди тех, у кого оно проверено.</div></div>`;
+    const pk = Object.keys(a.parts);
+    if (pk.length) html += `<div class="card"><h3>По частям</h3><table class="plan"><thead><tr><th>Часть</th><th>Заданий</th><th style="min-width:130px">% выполнения</th><th>Вывод</th></tr></thead><tbody>
+      ${pk.map(k => { const p = a.parts[k], v = verdictOf(p.pct); return `<tr><td><b>${esc(k)}</b></td><td>${p.tasks}</td><td><b>${pctTxt(p.pct)}</b>${bar(p.pct, vcls(p.pct))}</td><td class="${v ? v[2] : ""}">${v ? v[1] : ""}</td></tr>`; }).join("")}</tbody></table></div>`;
+  }
+  const prevA = prev ? workStats(g, prev) : null, prevPct = sid => prevA ? (prevA.rows.find(r => r.s.id === sid)?.sc?.pct ?? null) : null;
+  const ranked = [...a.done].sort((x, y) => x.place - y.place), rest = a.rows.filter(r => !r.sc);
+  html += `<div class="card"><h3>Ученики</h3><div style="overflow-x:auto"><table class="plan"><thead><tr><th>Место</th><th>Ученик</th><th>Баллы</th><th>%</th><th>Оценка</th><th>В итог</th>${prev ? `<th>К «${esc(prev.name)}»</th>` : ""}</tr></thead><tbody>
+    ${ranked.map(r => { const pp = prevPct(r.s.id), d = pp == null ? null : Math.round(r.sc.pct - pp);
+      return `<tr><td>${r.place}</td><td>${esc(r.s.name)}</td><td>${fmt(r.sc.sum)} из ${fmt(r.sc.max)}</td><td><b>${pctTxt(r.sc.pct)}</b></td>
+      <td><span class="grade" style="background:${gradeColor(gradeOfPct(r.sc.pct))};min-width:0;padding:1px 7px">${esc(gradeOfPct(r.sc.pct))}</span></td><td>${fmt(r1(r.sc.pts))}</td>
+      ${prev ? `<td class="${d == null ? "" : d >= 0 ? "pos" : "neg"}">${d == null ? "—" : (d >= 0 ? "▲ +" : "▼ ") + d + " п.п."}</td>` : ""}</tr>`; }).join("")}
+    ${rest.map(r => `<tr style="color:var(--sub)"><td>—</td><td>${esc(r.s.name)}</td><td colspan="${prev ? 5 : 4}">${r.c && r.c.abs ? "не писал" : "не проверен"}</td></tr>`).join("")}</tbody></table></div></div>`;
+  if (others.length) {
+    const cols = [{g, a}, ...others.map(o => ({g: o.g, a: o.a}))];
+    const sameTasks = !tot && others.every(o => (o.w.tasks || []).length === tasks.length);
+    html += `<div class="card"><h3>Сравнение групп</h3><div style="overflow-x:auto"><table class="plan"><thead><tr><th></th>${cols.map(c => `<th>${esc(c.g.name)}</th>`).join("")}${cols.length > 1 ? `<th>Вместе</th>` : ""}</tr></thead><tbody>
+      <tr><td>Проверено</td>${cols.map(c => `<td>${c.a.done.length} из ${c.a.total}</td>`).join("")}<td>${cols.reduce((x, c) => x + c.a.done.length, 0)}</td></tr>
+      <tr><td>Средний %</td>${cols.map(c => `<td><b>${pctTxt(c.a.avg)}</b></td>`).join("")}<td><b>${pctTxt(cols.reduce((x, c) => x + c.a.avg * c.a.done.length, 0) / cols.reduce((x, c) => x + c.a.done.length, 0))}</b></td></tr>
+      <tr><td>Медиана</td>${cols.map(c => `<td>${pctTxt(c.a.median)}</td>`).join("")}<td></td></tr>
+      ${sameTasks ? a.tasks.map((t, i) => { const all = cols.reduce((x, c) => ({s: x.s + c.a.tasks[i].sum, c: x.c + c.a.tasks[i].n * t.max}), {s: 0, c: 0});
+        return `<tr><td>Задание ${i + 1}</td>${cols.map(c => `<td>${pctTxt(c.a.tasks[i].pct)}</td>`).join("")}<td><b>${pctTxt(all.c ? all.s / all.c * 100 : null)}</b></td></tr>`; }).join("") : ""}
+      </tbody></table></div>${!sameTasks && !tot ? `<div class="hint">Покомпонентное сравнение появится, когда в работах одинаковое число заданий.</div>` : ""}</div>`;
+  }
+  html += `<div class="row" style="margin-bottom:30px"><button class="btn" id="wcsv">Экспорт в Excel (CSV)</button></div></div>`;
+  box.innerHTML = html;
+  box.querySelector("#wcsv").onclick = () => exportWorkCsv(g, w);
+}
+function exportWorkCsv(g, w) {
+  const q = v => { v = String(v ?? ""); return /[;"\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v; };
+  const a = workStats(g, w), tasks = w.tasks || [];
+  const rows = [[w.name, ruDate(w.date, {day: "2-digit", month: "2-digit", year: "numeric"}), "максимум " + fmt(workMax(w)), "в итог " + fmt(workWeight(w))], [],
+    ["Ученик", ...tasks.map((t, i) => `№${i + 1}${t.part ? " (" + t.part + ")" : ""} /${fmt(t.max)}`), "Сумма", "Максимум", "%", "Оценка", "Место", "Баллов в итог"]];
+  for (const r of a.rows) rows.push([r.s.name, ...tasks.map((t, i) => r.c && !r.c.abs && r.c.p?.[i] != null ? fmt(r.c.p[i]) : ""), r.sc ? fmt(r.sc.sum) : (r.c && r.c.abs ? "н/п" : ""), r.sc ? fmt(r.sc.max) : "", r.sc ? fmt(Math.round(r.sc.pct * 10) / 10) : "", r.sc ? gradeOfPct(r.sc.pct) : "", r.place || "", r.sc ? fmt(r1(r.sc.pts)) : ""]);
+  if (tasks.length) { rows.push([]); rows.push(["% выполнения", ...a.tasks.map(t => t.pct == null ? "" : fmt(Math.round(t.pct)))]); rows.push(["Решили", ...a.tasks.map(t => t.full)]); rows.push(["Частично", ...a.tasks.map(t => t.partial)]); rows.push(["Не решили", ...a.tasks.map(t => t.zero)]); }
+  const el = document.createElement("a");
+  el.href = URL.createObjectURL(new Blob(["﻿" + rows.map(r => r.map(q).join(";")).join("\r\n")], {type: "text/csv"}));
+  el.download = `${g.name.replace(/[\\/:*?"<>|]/g, "_")} ${w.name.replace(/[\\/:*?"<>|]/g, "_")}.csv`; el.click();
 }
 
 // ---------- Итоги ----------
@@ -1046,12 +1452,15 @@ function renderSummary(g) {
       dcols.push({l, lab: lab.join(", ")});
     }
   }
+  const wcols = det === "all" || det === "tests" ? workList(g) : [];
   const cellDet = (sid, lid) => cellMarks(g, lid, sid).filter(y => inDet(typeOf(y.t)) && !typeOf(y.t).presence);
   const val = (x, k) => {
     if (k === "name") return x.s.name;
     if (k === "total") return x.r.total;
     if (k === "cw") return x.r.cw;
     if (k === "exam") return x.r.hasExam ? x.r.exam : -1;
+    if (k === "rk") return x.r.rkAvg ?? -1;
+    if (k.startsWith("w:")) { const y = x.r.rk.find(z => z.w.id === k.slice(2)); return y && y.sc ? y.sc.pct : -1; }
     if (k === "att") return x.r.past ? x.r.attended / x.r.past : 1;
     if (k === "absU") return x.r.absU;
     if (k === "absE") return x.r.absE;
@@ -1073,19 +1482,24 @@ function renderSummary(g) {
   if (!det) {
     head = `<th>№</th>${th("name", "Ученик", "n")}${th("total", "Всего")}<th>Оценка</th>
       ${th("cw", `Текущие<small>из ${fmt(s.courseworkMax)}</small>`)}${th("exam", `Итоговая<small>из ${fmt(s.examMax)}</small>`)}
+      ${th("rk", "РК<small>средний %</small>")}
       ${s.categories.map(c => c.id === ac ? th("att", "Посещено<small>из прошедших</small>") : th("cat:" + c.id, `${esc(c.name)}${c.cap > 0 ? `<small>до ${fmt(c.cap)}</small>` : ""}`)).join("")}
       ${th("absU", "Пропуски<small>неуваж.</small>")}${th("absE", "Пропуски<small>уваж.</small>")}`;
     body = rows.map((x, n) => `<tr class="${x.risk ? "risk" : ""}"><td class="hint">${n + 1}</td><td class="n" data-s="${x.s.id}">${x.risk ? `<span title="${esc(x.risk)}">⚠ </span>` : ""}${esc(x.s.name)}</td>
       <td><b style="font-size:17px">${fmt(x.r.total)}</b></td><td>${x.r.grade ? `<span class="grade" style="background:${gradeColor(x.r.grade)}">${esc(x.r.grade)}</span>` : ""}</td>
       <td><b>${fmt(x.r.cw)}</b></td><td><input class="num" inputmode="decimal" data-ex="${x.s.id}" value="${x.r.hasExam ? fmt(x.r.exam) : ""}" placeholder="—"></td>
+      <td title="${x.r.rk.filter(y => y.sc).map(y => y.w.name + ": " + pctTxt(y.sc.pct)).join(", ")}">${x.r.rkAvg == null ? `<span class="hint">—</span>` : `<b>${pctTxt(x.r.rkAvg)}</b>`}</td>
       ${x.r.cats.map(c => catCell(x, c)).join("")}
       <td class="neg">${x.r.absU || ""}</td><td style="color:#B28704">${x.r.absE || ""}</td></tr>`).join("");
   } else {
     head = `${th("name", "Ученик", "n")}${dcols.map(d => th("l:" + d.l.id, `${esc(d.lab)}<small>${ruDate(d.l.date, {day: "2-digit", month: "2-digit"})}</small>`)).join("")}
+      ${wcols.map(w => th("w:" + w.id, `${esc(w.name)}<small>${ruDate(w.date, {day: "2-digit", month: "2-digit"})} · ${fmt(workWeight(w))} б.</small>`)).join("")}
       ${detCats.map(c => th("cat:" + c.id, `${esc(c.name)}${c.cap > 0 ? `<small>до ${fmt(c.cap)}</small>` : ""}`, "sub")).join("")}${th("total", "Всего", "sub")}`;
     body = rows.map(x => `<tr class="${x.risk ? "risk" : ""}"><td class="n" data-s="${x.s.id}">${esc(x.s.name)}</td>
       ${dcols.map(d => { const m = cellDet(x.s.id, d.l.id), a = cellAbsence(cellMarks(g, d.l.id, x.s.id));
         return `<td class="d ${m.length ? ptsCls(cellPoints(m)) : ""}" data-l="${d.l.id}" data-sid="${x.s.id}" title="${esc(d.l.topic)}">${m.length ? esc(cellText(m)) : a ? `<span class="hint">${a === 2 ? "Н" : "УП"}</span>` : `<span class="hint">—</span>`}</td>`; }).join("")}
+      ${wcols.map(w => { const y = x.r.rk.find(z => z.w.id === w.id), sc = y && y.sc;
+        return `<td class="d" data-w="${w.id}" title="${sc ? fmt(sc.sum) + " из " + fmt(sc.max) + " → " + fmt(r1(sc.pts)) + " из " + fmt(workWeight(w)) : ""}">${sc ? `<b>${pctTxt(sc.pct)}</b> <small>${fmt(r1(sc.pts))}</small>` : `<span class="hint">—</span>`}</td>`; }).join("")}
       ${detCats.map(c => { const v = x.r.cats.find(y => y.id === c.id) || {value: 0, raw: 0}; return `<td class="sub ${ptsCls(v.value)}" title="${v.raw !== v.value ? "Набрано " + fmt(v.raw) : ""}">${fmt(v.value)}</td>`; }).join("")}
       <td class="sub">${fmt(x.r.total)}</td></tr>`).join("");
   }
@@ -1096,8 +1510,8 @@ function renderSummary(g) {
     <span>Средний: <b>${avg}</b></span><span class="hint">${dist}</span><button class="btn flat" id="csv" style="margin-left:auto">Экспорт в Excel</button></div>
     <div style="overflow:auto;height:calc(100% - 58px)"><table class="sum"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>
     ${all.length ? (rows.length ? "" : `<div class="empty">Никого не найдено</div>`) : `<div class="empty">Нет учеников</div>`}
-    ${det && !dcols.length && all.length ? `<div class="empty">В этой категории отметок пока нет</div>` : ""}
-    <p class="hint" style="padding:0 12px">Нажмите на заголовок столбца, чтобы отсортировать. ⚠ — много пропусков без причины или баллов намного меньше среднего.${det ? " Нажмите на клетку, чтобы изменить отметку." : ""}</p></div>`;
+    ${det && !dcols.length && !wcols.length && all.length ? `<div class="empty">В этой категории отметок пока нет</div>` : ""}
+    <p class="hint" style="padding:0 12px">Нажмите на заголовок столбца, чтобы отсортировать. ⚠ — много пропусков без причины или баллов намного меньше среднего.${det ? " Нажмите на клетку, чтобы изменить отметку или открыть работу." : ""}</p></div>`;
   main.querySelectorAll("th[data-sort]").forEach(h => h.onclick = () => {
     const k = h.dataset.sort; ui.sumSort = sort.key === k ? {key: k, dir: -sort.dir} : {key: k, dir: k === "name" ? 1 : -1}; renderSummary(g); });
   const qi = main.querySelector("#q");
@@ -1106,13 +1520,14 @@ function renderSummary(g) {
   main.querySelectorAll("input[data-ex]").forEach(i => i.onchange = () => { setExam(g, i.dataset.ex, i.value); renderSummary(g); });
   main.querySelectorAll("td[data-s]").forEach(td => td.onclick = () => studentCard(g, td.dataset.s));
   main.querySelectorAll("td[data-l]").forEach(td => td.onclick = () => markDlg(g, td.dataset.sid, td.dataset.l));
+  main.querySelectorAll("td[data-w]").forEach(td => td.onclick = () => { ui.work = td.dataset.w; ui.workView = "scores"; ui.tab = "works"; render(); });
   main.querySelector("#csv").onclick = () => exportCsv(g);
 }
 function exportCsv(g) {
   const q = v => { v = String(v ?? ""); return /[;"\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v; };
   const st = students(g), ls = lessons(g), s = S();
-  const rows = [["Ученик", "Всего", "Оценка", `Текущие (из ${fmt(s.courseworkMax)})`, `Итоговая (из ${fmt(s.examMax)})`, ...s.categories.map(c => c.name), "Посещено", "Прошло уроков", "Пропуски неуваж.", "Пропуски уваж."]];
-  for (const x of st) { const r = summary(g, x.id); rows.push([x.name, fmt(r.total), r.grade, fmt(r.cw), r.hasExam ? fmt(r.exam) : "", ...r.cats.map(c => fmt(c.value)), r.attended, r.past, r.absU, r.absE]); }
+  const rows = [["Ученик", "Всего", "Оценка", `Текущие (из ${fmt(s.courseworkMax)})`, `Итоговая (из ${fmt(s.examMax)})`, ...s.categories.map(c => c.name), "Посещено", "Прошло уроков", "Пропуски неуваж.", "Пропуски уваж.", ...workList(g).map(w => w.name + ", %")]];
+  for (const x of st) { const r = summary(g, x.id); rows.push([x.name, fmt(r.total), r.grade, fmt(r.cw), r.hasExam ? fmt(r.exam) : "", ...r.cats.map(c => fmt(c.value)), r.attended, r.past, r.absU, r.absE, ...workList(g).map(w => { const y = r.rk.find(z => z.w.id === w.id); return y && y.sc ? fmt(Math.round(y.sc.pct * 10) / 10) : ""; })]); }
   rows.push([]); rows.push(["Журнал"]);
   rows.push(["Ученик", ...ls.map(l => ruDate(l.date, {day: "2-digit", month: "2-digit", year: "numeric"}) + (l.topic ? " " + l.topic : ""))]);
   for (const x of st) rows.push([x.name, ...ls.map(l => cellText(cellMarks(g, l.id, x.id)))]);
@@ -1125,10 +1540,8 @@ function exportCsv(g) {
 function defaultPlan() {
   const r = (name, category, type, count, points) => ({id: uid(), name, category, type, count, points});
   return {exam: 30, rows: [
-    r("Работа на уроке", "classwork", "", 1, 20),
-    r("Доп. задания", "homework", "hw_ok", 10, 2),
-    r("Контрольные работы", "tests", "test", 2, 10),
-    r("Рубежный контроль", "tests", "module", 1, 10),
+    r("Работа на уроке (доска и парта)", "classwork", "", 1, 30),
+    r("Рубежные контроли (РК)", "tests", "works", 4, 10),
   ]};
 }
 const r2 = v => Math.round(v * 100) / 100;
@@ -1140,18 +1553,19 @@ function renderPlan(g) {
   const rowSum = r => r2((r.count || 0) * (r.points || 0));
   const draw = () => {
     const cw = r2(p.rows.reduce((a, r) => a + rowSum(r), 0)), grand = r2(cw + (p.exam || 0)), diff = r2(100 - grand);
-    const held = t => { if (!g || !t) return null; let n = 0; for (const l of lessons(g)) if (Object.values(g.marks[l.id] || {}).some(c => c.m.some(x => x.t === t))) n++; return n; };
+    const held = t => { if (!g || !t) return null; if (t === "works") return workList(g).filter(w => Object.values(g.results?.[w.id] || {}).some(c => c.p || c.t != null)).length;
+      let n = 0; for (const l of lessons(g)) if (Object.values(g.marks[l.id] || {}).some(c => c.m.some(x => x.t === t))) n++; return n; };
     const byCat = {}; for (const r of p.rows) byCat[r.category] = r2((byCat[r.category] || 0) + rowSum(r));
     const warns = [];
     const seen = {};
-    for (const r of p.rows) if (r.type) { if (seen[r.type] != null && seen[r.type] !== r.points) warns.push(`Отметка «${typeOf(r.type)?.short}» указана в двух строках с разными баллами — применится последняя.`); seen[r.type] = r.points; }
+    for (const r of p.rows) if (r.type) { if (seen[r.type] != null && seen[r.type] !== r.points) warns.push(`Отметка «${typeOf(r.type)?.short || "РК"}» указана в двух строках с разными баллами — применится последняя.`); seen[r.type] = r.points; }
     main.innerHTML = `<div class="pad"><div class="card"><h3>План бально-рейтинговой системы</h3>
       <p class="hint">Распишите, сколько будет работ каждого вида и сколько баллов стоит одна. Сумма всех строк и итоговой должна быть ровно 100. Кнопка «⇆» подгоняет баллы строки так, чтобы вышло 100.</p>
       <div style="overflow-x:auto"><table class="plan"><thead><tr><th>Что</th><th class="hide-m">Категория</th><th class="hide-m">Отметка</th><th>Кол-во</th><th>Баллов за 1</th><th>Итого</th><th></th></tr></thead><tbody>
       ${p.rows.map((r, i) => { const h = held(r.type); return `<tr>
         <td><input type="text" data-f="name" data-i="${i}" value="${esc(r.name)}">${r.type && h != null ? `<div class="hint">проведено: ${h} из ${r.count}</div>` : ""}</td>
         <td class="hide-m"><select data-f="category" data-i="${i}">${cats.map(c => `<option value="${c.id}" ${c.id === r.category ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select></td>
-        <td class="hide-m"><select data-f="type" data-i="${i}"><option value="">— без привязки —</option>${s.markTypes.filter(t => !isAtt(t)).map(t => `<option value="${t.id}" ${t.id === r.type ? "selected" : ""}>${esc(t.short)} — ${esc(t.name)}</option>`).join("")}</select></td>
+        <td class="hide-m"><select data-f="type" data-i="${i}"><option value="">— без привязки —</option><option value="works" ${r.type === "works" ? "selected" : ""}>РК из вкладки «Работы»</option>${s.markTypes.filter(t => !isAtt(t)).map(t => `<option value="${t.id}" ${t.id === r.type ? "selected" : ""}>${esc(t.short)} — ${esc(t.name)}</option>`).join("")}</select></td>
         <td><input class="num" style="width:56px" inputmode="numeric" data-f="count" data-i="${i}" value="${fmt(r.count)}"></td>
         <td><input class="num" style="width:62px" inputmode="decimal" data-f="points" data-i="${i}" value="${fmt(r.points)}"></td>
         <td><b>${fmt(rowSum(r))}</b></td>
@@ -1166,14 +1580,15 @@ function renderPlan(g) {
         ${cats.map(c => `<tr><td>${esc(c.name)}</td><td><b>${byCat[c.id] != null ? fmt(byCat[c.id]) : "—"}</b></td><td class="${byCat[c.id] != null && byCat[c.id] !== c.cap ? "neg" : ""}">${c.cap > 0 ? fmt(c.cap) : "без лимита"}</td></tr>`).join("")}
         <tr><td>Максимум текущих</td><td><b>${fmt(cw)}</b></td><td class="${cw !== s.courseworkMax ? "neg" : ""}">${fmt(s.courseworkMax)}</td></tr>
         <tr><td>Итоговая</td><td><b>${fmt(p.exam || 0)}</b></td><td class="${(p.exam || 0) !== s.examMax ? "neg" : ""}">${fmt(s.examMax)}</td></tr></tbody></table>
-      <p class="hint">«Применить» выставит лимиты категорий, максимум текущих и итоговой, а у привязанных отметок — баллы (у КР и РК — максимум за работу). Категории без строк в плане не меняются. Уже выставленные отметки пересчитаются.</p>
+      <p class="hint">«Применить» выставит лимиты категорий, максимум текущих и итоговой, баллы привязанных отметок и вес одной РК (сколько баллов в итог даёт работа при 100% выполнения; у отдельной работы вес можно поменять). Категории без строк в плане не меняются. Уже выставленные отметки пересчитаются.</p>
       <div class="row"><button class="btn" id="reset">Стандартный план</button><span class="grow"></span><button class="btn pri" id="apply" ${diff === 0 ? "" : "disabled"}>Применить к настройкам</button></div>
       ${diff !== 0 ? `<p class="hint">Применить можно, когда сумма ровно 100.</p>` : ""}</div></div>`;
     const $ = q => main.querySelector(q);
     main.querySelectorAll("[data-f]").forEach(e => e.onchange = () => {
       const r = p.rows[e.dataset.i], f = e.dataset.f;
       if (f === "count" || f === "points") r[f] = Math.max(0, num(e.value) ?? 0); else r[f] = e.value;
-      if (f === "type" && e.value) { const t = typeOf(e.value); r.category = t.category; r.points = t.numeric ? t.maxPoints : t.points; }
+      if (f === "type" && e.value === "works") { r.category = "tests"; r.points = s.rkWeight ?? 10; }
+      else if (f === "type" && e.value) { const t = typeOf(e.value); r.category = t.category; r.points = t.numeric ? t.maxPoints : t.points; }
       save(); draw();
     });
     $("#exam").onchange = e => { p.exam = Math.max(0, num(e.target.value) ?? 0); save(); draw(); };
@@ -1186,12 +1601,13 @@ function renderPlan(g) {
     });
     main.querySelectorAll("[data-del]").forEach(b => b.onclick = () => { p.rows.splice(b.dataset.del, 1); save(); draw(); });
     $("#add").onclick = () => { p.rows.push({id: uid(), name: "Новая работа", category: cats.find(c => c.id !== attCat())?.id || cats[0]?.id || "", type: "", count: 1, points: 0}); save(); draw(); };
-    $("#reset").onclick = () => confirmDlg("Вернуть стандартный план?", "Работа на уроке 20, доп. задания 10×2, КР 2×10, РК 1×10, итоговая 30.", () => { s.plan = defaultPlan(); save(); renderPlan(g); });
+    $("#reset").onclick = () => confirmDlg("Вернуть стандартный план?", "Работа на уроке 30, четыре РК по 10, итоговая 30.", () => { s.plan = defaultPlan(); save(); renderPlan(g); });
     $("#apply").onclick = () => {
       const ch = [];
       if (s.courseworkMax !== cw) ch.push(`Максимум текущих: ${fmt(s.courseworkMax)} → ${fmt(cw)}`);
       if (s.examMax !== (p.exam || 0)) ch.push(`Итоговая: ${fmt(s.examMax)} → ${fmt(p.exam || 0)}`);
       for (const c of cats) if (byCat[c.id] != null && byCat[c.id] !== c.cap) ch.push(`Лимит «${c.name}»: ${c.cap > 0 ? fmt(c.cap) : "нет"} → ${fmt(byCat[c.id])}`);
+      for (const r of p.rows) if (r.type === "works" && (s.rkWeight ?? 10) !== r.points) ch.push(`Вес одной РК: ${fmt(s.rkWeight ?? 10)} → ${fmt(r.points)}`);
       for (const r of p.rows) { const t = typeOf(r.type); if (!t) continue; const cur = t.numeric ? t.maxPoints : t.points;
         if (cur !== r.points) ch.push(`${t.short} (${t.name}): ${t.numeric ? "максимум" : "баллы"} ${fmt(cur)} → ${fmt(r.points)}`); }
       if (!ch.length) return toast("Настройки уже совпадают с планом");
@@ -1200,6 +1616,7 @@ function renderPlan(g) {
       (m, close) => m.querySelector("#ok").onclick = () => {
         s.courseworkMax = cw; s.examMax = p.exam || 0;
         for (const c of cats) if (byCat[c.id] != null) c.cap = byCat[c.id];
+        for (const r of p.rows) if (r.type === "works") s.rkWeight = r.points;
         for (const r of p.rows) { const t = s.markTypes.find(t => t.id === r.type); if (!t) continue; if (t.numeric) t.maxPoints = r.points; else t.points = r.points; }
         save(); close(); draw(); toast("План применён, баллы пересчитаны");
       });
@@ -1300,6 +1717,7 @@ function renderSettings() {
     <div class="card"><h3>Баллы за семестр</h3>
       <div class="row"><span class="grow">Максимум за текущую работу</span><input class="num" id="cwm" value="${fmt(s.courseworkMax)}"></div>
       <div class="row" style="margin-top:6px"><span class="grow">Максимум за итоговую контрольную</span><input class="num" id="exm" value="${fmt(s.examMax)}"></div>
+      <div class="row" style="margin-top:6px"><span class="grow">Сколько баллов в итог даёт одна РК при 100% (вес по умолчанию)</span><input class="num" id="rkw" value="${fmt(s.rkWeight ?? 10)}"></div>
       <div class="row" style="margin-top:6px"><span class="grow">Баллы за посещение урока (0 — не начислять)</span><input class="num" id="pp" value="${fmt(s.presencePoints)}"></div>
       <p class="hint">Текущие баллы — сумма категорий (каждая не больше своего лимита), но не больше максимума. Итог = текущие + итоговая контрольная. Баллы за посещение идут в первую категорию за каждый прошедший урок без пропуска.</p></div>
     <div class="card"><h3>Категории и лимиты</h3><p class="hint">Лимит — сколько баллов максимум даёт категория (0 — без лимита).</p>
@@ -1350,7 +1768,7 @@ function renderSettings() {
   $("#imp").onchange = e => { if (e.target.files[0]) importJson(e.target.files[0]); };
   // все поля пишем в копию s; «Сохранить» применяет
   const read = () => {
-    s.courseworkMax = num($("#cwm").value) ?? 70; s.examMax = num($("#exm").value) ?? 30; s.presencePoints = num($("#pp").value) ?? 0;
+    s.courseworkMax = num($("#cwm").value) ?? 70; s.examMax = num($("#exm").value) ?? 30; s.presencePoints = num($("#pp").value) ?? 0; s.rkWeight = num($("#rkw").value) ?? 10;
     $$("[data-cn]").forEach(e => s.categories[e.dataset.cn].name = e.value.trim() || "Категория");
     $$("[data-cc]").forEach(e => s.categories[e.dataset.cc].cap = num(e.value) ?? 0);
     $$("[data-ms]").forEach(e => s.markTypes[e.dataset.ms].short = e.value.trim() || "?");
