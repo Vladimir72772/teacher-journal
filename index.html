@@ -1136,14 +1136,24 @@ const r1 = v => Math.round(v * 10) / 10;
 function setResult(g, wid, sid, mut) {
   g.results ||= {};
   const m = (g.results[wid] ||= {});
-  const cur = m[sid] ? JSON.parse(JSON.stringify(m[sid])) : {};
+  const cur0 = resultOf(g, wid, sid), cur = cur0 ? JSON.parse(JSON.stringify(cur0)) : {};
   mut(cur); cur.ts = now();
   if (cur.p && !Object.keys(cur.p).length) delete cur.p;
   if (!cur.b) delete cur.b; if (!cur.hl) delete cur.hl;
   m[sid] = (!cur.abs && cur.t == null && !cur.p && cur.b == null && !cur.hl) ? {ts: cur.ts} : cur;
   changed();
 }
-const resultOf = (g, wid, sid) => (g.results?.[wid] || {})[sid];
+// Был ли ученик отмечен отсутствующим (Н / УП) на уроке в день работы
+function absentOnWorkDay(g, w, sid) {
+  const l = lessons(g).find(x => x.date === w.date);
+  return !!l && cellAbsence(cellMarks(g, l.id, sid)) > 0;
+}
+// Пока результата нет, «не писал» берём из посещаемости. Любая правка создаёт запись и снимает автоматику.
+function resultOf(g, wid, sid) {
+  const c = (g.results?.[wid] || {})[sid]; if (c) return c;
+  const w = g.works?.[wid];
+  return w && !w.deleted && absentOnWorkDay(g, w, sid) ? {abs: true, auto: true} : undefined;
+}
 
 // Вся статистика по одной работе (или по нескольким параллельным группам сразу)
 function workStats(g, w) { return workStatsMulti([{g, w}]); }
@@ -1318,7 +1328,7 @@ function renderWorkScores(g, w, box) {
       <td class="rg">${sc ? `<span class="grade" style="background:${gradeColor(gradeOfPct(sc.pct))};min-width:0;padding:1px 7px">${esc(gradeOfPct(sc.pct))}</span>` : ""}</td>`;
   };
   let html = `<div class="row" style="padding:8px 12px"><label class="row" style="margin:0;color:var(--text);font-size:14px"><input type="checkbox" id="qk" ${quick ? "checked" : ""}> Быстрый ввод: касание = ${tot ? "" : "макс. → ½ → 0 → пусто"}</label>
-    <button class="btn" id="paste">📋 Вставить из Excel</button><span class="hint">Пустая клетка — не проверено, в статистику не входит. «н/п» — не писал.</span></div>
+    <button class="btn" id="paste">📋 Вставить из Excel</button><button class="btn" id="fill" title="Пустые клетки у писавших станут 0, ученики без единой оценки — «не писал»">Заполнить пустые нулями</button><span class="hint">Пустая клетка — не проверено, в статистику не входит. «н/п» — не писал; сам ставится тем, кто отсутствовал на уроке в день работы.</span></div>
     <div style="overflow:auto;max-height:calc(100dvh - 250px)"><table class="grid" id="wt"><thead><tr><th class="name">Ученик</th><th title="Не писал">н/п</th>
     ${tot ? `<th>Баллы<small>из ${fmt(workMax(w))}</small></th>` : tasks.map((t, i) => `<th style="cursor:default;min-width:54px">${esc(taskLab(t, i))}<small>${t.part ? esc(t.part) + " · " : ""}${fmt(t.max)} б.</small></th>`).join("")}
     <th style="cursor:default">Сумма</th><th style="cursor:default">%</th><th style="cursor:default">В итог</th><th style="cursor:default">Оценка</th><th style="cursor:default" title="Дополнительные баллы за эту работу (можно минус)">Бонус</th><th style="cursor:default" title="Выделить зелёным">🟩</th></tr></thead><tbody>`;
@@ -1349,6 +1359,19 @@ function renderWorkScores(g, w, box) {
   });
   box.querySelector("#qk").onchange = e => { ui.workQuick = e.target.checked; renderWorkScores(g, w, box); };
   box.querySelector("#paste").onclick = () => pasteDlg(g, w);
+  box.querySelector("#fill").onclick = () => {
+    const plan = students(g).map(s => ({s, c: resultOf(g, w.id, s.id)})).filter(x => !(x.c && x.c.abs)).map(x => {
+      const c = x.c || {}, has = tot ? c.t != null : Object.keys(c.p || {}).length > 0;
+      return {s: x.s, has, empty: tot ? 0 : tasks.filter((t, i) => c.p?.[i] == null).length};
+    });
+    const zero = plan.filter(x => x.has && x.empty > 0), absn = plan.filter(x => !x.has);
+    if (!zero.length && !absn.length) return toast("Пустых клеток нет");
+    confirmDlg("Заполнить пустые?", `Писавшим ученикам (${zero.length}) пустые клетки станут 0. Ученики, у которых ничего не внесено (${absn.length}), будут отмечены «не писал».`, () => {
+      for (const x of zero) setResult(g, w.id, x.s.id, c => { c.p = c.p || {}; tasks.forEach((t, i) => { if (c.p[i] == null) c.p[i] = 0; }); });
+      for (const x of absn) setResult(g, w.id, x.s.id, c => { c.abs = true; });
+      renderWorkScores(g, w, box); toast(`Нулей проставлено: ${zero.length} уч., «не писал»: ${absn.length}`);
+    });
+  };
   box.addEventListener("change", e => {
     const t = e.target;
     if (t.classList.contains("na")) { setResult(g, w.id, t.dataset.s, c => { if (t.checked) c.abs = true; else delete c.abs; });
