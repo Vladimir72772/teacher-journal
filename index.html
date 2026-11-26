@@ -414,7 +414,7 @@ function summary(g, sid) {
   for (const w of workList(g)) {
     const sc = workScore(g, w, sid);
     rk.push({w, sc});
-    if (sc) raw.tests = (raw.tests || 0) + sc.pts;
+    if (sc) raw.tests = (raw.tests || 0) + (sc.pts - sc.bp);
   }
   const rkDone = rk.filter(x => x.sc && workWeight(x.w) > 0);
   const rkAvg = rkDone.length ? rkDone.reduce((a, x) => a + x.sc.pct, 0) / rkDone.length : null;
@@ -426,7 +426,7 @@ function summary(g, sid) {
   for (const k in raw) cw += raw[k];
   const cwRaw = cw; cw = Math.max(0, Math.min(s.courseworkMax, cw));
   const e = g.exam[sid]; const hasExam = e && e.v != null;
-  const exam = hasExam ? Math.min(e.v, s.examMax) : 0, bonus = rk.reduce((a, y) => a + (resultOf(g, y.w.id, sid)?.b || 0), 0), total = cw + exam + bonus;
+  const exam = hasExam ? Math.min(e.v, s.examMax) : 0, bonus = rk.reduce((a, y) => a + ((resultOf(g, y.w.id, sid)?.b || 0) / (workMax(y.w) || 1) * workWeight(y.w)), 0), total = cw + exam + bonus;
   const scale = [...s.gradeScale].sort((a, b) => b.min - a.min);
   const grade = (scale.find(x => total + 1e-9 >= x.min) || {}).grade || "";
   return {bonus, cats, cw, cwRaw, exam, hasExam, total, grade, absU, absE, past, attended, rk, rkAvg};
@@ -444,8 +444,9 @@ function workScore(g, w, sid) {
   if (w.tasks && w.tasks.length) w.tasks.forEach((t, i) => { const v = c.p?.[i]; if (v != null) { any = true; sum += Math.min(Math.max(v, 0), t.max); } });
   else if (c.t != null) { any = true; sum = Math.min(Math.max(c.t, 0), max); }
   if (!any) return null;
-  const pct = sum / max * 100;
-  return {sum, max, pct, pts: pct / 100 * workWeight(w)};
+  // Бонус прибавляется к сумме баллов, а максимум остаётся прежним: у отличника может выйти больше 100%
+  const b = c.b || 0, bp = b / max * workWeight(w), tot = Math.max(0, sum + b), pct = tot / max * 100;
+  return {sum: tot, max, pct, pts: Math.max(0, pct / 100 * workWeight(w)), bp, b};
 }
 const gradeColor = g => ({"5": "#2E7D32", "4": "#558B2F", "3": "#EF6C00", "2": "#C62828"}[g] || "#455A64");
 const ptsCls = p => p > 0 ? "pos" : p < 0 ? "neg" : "";
@@ -1331,7 +1332,7 @@ function renderWorkScores(g, w, box) {
     <button class="btn" id="paste">📋 Вставить из Excel</button><button class="btn" id="fill" title="Пустые клетки у писавших станут 0, ученики без единой оценки — «не писал»">Заполнить пустые нулями</button><span class="hint">Пустая клетка — не проверено, в статистику не входит. «н/п» — не писал; сам ставится тем, кто отсутствовал на уроке в день работы.</span></div>
     <div style="overflow:auto;max-height:calc(100dvh - 250px)"><table class="grid" id="wt"><thead><tr><th class="name">Ученик</th><th title="Не писал">н/п</th>
     ${tot ? `<th>Баллы<small>из ${fmt(workMax(w))}</small></th>` : tasks.map((t, i) => `<th style="cursor:default;min-width:54px">${esc(taskLab(t, i))}<small>${t.part ? esc(t.part) + " · " : ""}${fmt(t.max)} б.</small></th>`).join("")}
-    <th style="cursor:default">Сумма</th><th style="cursor:default">%</th><th style="cursor:default">В итог</th><th style="cursor:default">Оценка</th><th style="cursor:default" title="Дополнительные баллы за эту работу (можно минус)">Бонус</th><th style="cursor:default" title="Выделить зелёным">🟩</th></tr></thead><tbody>`;
+    <th style="cursor:default">Сумма</th><th style="cursor:default">%</th><th style="cursor:default">В итог</th><th style="cursor:default">Оценка</th><th style="cursor:default" title="Дополнительные баллы РК (в баллах этой работы, можно минус). Добавляются к сумме, максимум не меняется, процент может быть больше 100">Бонус</th><th style="cursor:default" title="Выделить зелёным">🟩</th></tr></thead><tbody>`;
   for (const s of st) {
     const c = resultOf(g, w.id, s.id);
     html += `<tr data-s="${s.id}"><th class="name${c && c.hl ? " hl" : ""}">${esc(s.name)}</th><td class="c"><input type="checkbox" class="na" data-s="${s.id}" ${c && c.abs ? "checked" : ""}></td>`;
