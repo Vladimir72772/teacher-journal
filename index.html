@@ -416,6 +416,7 @@ function summary(g, sid) {
     rk.push({w, sc});
     if (sc) raw.tests = (raw.tests || 0) + (sc.pts - sc.bp);
   }
+  const sus = rk.filter(y => resultOf(g, y.w.id, sid)?.sus).map(y => y.w.name);
   const rkDone = rk.filter(x => x.sc && workWeight(x.w) > 0);
   const rkAvg = rkDone.length ? rkDone.reduce((a, x) => a + x.sc.pct, 0) / rkDone.length : null;
   let cw = 0; const cats = [];
@@ -429,7 +430,7 @@ function summary(g, sid) {
   const exam = hasExam ? Math.min(e.v, s.examMax) : 0, bonus = rk.reduce((a, y) => a + ((resultOf(g, y.w.id, sid)?.b || 0) / (workMax(y.w) || 1) * workWeight(y.w)), 0), total = cw + exam + bonus;
   const scale = [...s.gradeScale].sort((a, b) => b.min - a.min);
   const grade = (scale.find(x => total + 1e-9 >= x.min) || {}).grade || "";
-  return {bonus, cats, cw, cwRaw, exam, hasExam, total, grade, absU, absE, past, attended, rk, rkAvg};
+  return {sus, bonus, cats, cw, cwRaw, exam, hasExam, total, grade, absU, absE, past, attended, rk, rkAvg};
 }
 // ---------- РК (работы): модель ----------
 const workList = g => Object.values(g.works || {}).filter(w => !w.deleted).sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : ((a.ts || 0) - (b.ts || 0)));
@@ -1102,6 +1103,7 @@ function studentCard(g, sid) {
     <div class="row" style="margin-top:8px"><b class="grow">Итоговая контрольная</b><input class="num" inputmode="decimal" id="ex" value="${r.hasExam ? fmt(r.exam) : ""}" placeholder="—"> / ${fmt(st.examMax)}</div>
     ${r.rk.length ? `<div class="cat">Контрольные (РК)</div>${r.rk.map(y => `<div class="row" style="margin:4px 0"><span class="grow">${esc(y.w.name)} <span class="hint">${ruDate(y.w.date, {day: "numeric", month: "short"})}</span></span>
       ${y.sc ? `<span class="hint">${fmt(y.sc.sum)} из ${fmt(y.sc.max)}</span><b>${pctTxt(y.sc.pct)}</b><span class="grade" style="background:${gradeColor(gradeOfPct(y.sc.pct))};min-width:0;padding:1px 7px">${esc(gradeOfPct(y.sc.pct))}</span><b style="width:44px;text-align:right">${fmt(r1(y.sc.pts))}</b>` : `<span class="hint">нет результата</span>`}</div>`).join("")}` : ""}
+    ${r.sus.length >= 2 ? `<div class="hint" style="margin-top:8px">⚑ Подозрение на списывание отмечено в работах: ${esc(r.sus.join(", "))}</div>` : ""}
     <div class="hint" style="margin-top:8px">Пропуски: по неуважительной — ${r.absU}, по уважительной — ${r.absE} (прошло уроков: ${r.past})</div>
     <label>Заметка</label><textarea id="nt" rows="2" style="width:100%">${esc(s.note)}</textarea>
     <div class="cat">История отметок</div>
@@ -1140,8 +1142,8 @@ function setResult(g, wid, sid, mut) {
   const cur0 = resultOf(g, wid, sid), cur = cur0 ? JSON.parse(JSON.stringify(cur0)) : {};
   mut(cur); cur.ts = now();
   if (cur.p && !Object.keys(cur.p).length) delete cur.p;
-  if (!cur.b) delete cur.b; if (!cur.hl) delete cur.hl;
-  m[sid] = (!cur.abs && cur.t == null && !cur.p && cur.b == null && !cur.hl) ? {ts: cur.ts} : cur;
+  if (!cur.b) delete cur.b; if (!cur.hl) delete cur.hl; if (!cur.sus) delete cur.sus;
+  m[sid] = (!cur.abs && cur.t == null && !cur.p && cur.b == null && !cur.hl && !cur.sus) ? {ts: cur.ts} : cur;
   changed();
 }
 // Был ли ученик отмечен отсутствующим (Н / УП) на уроке в день работы
@@ -1329,15 +1331,15 @@ function renderWorkScores(g, w, box) {
       <td class="rg">${sc ? `<span class="grade" style="background:${gradeColor(gradeOfPct(sc.pct))};min-width:0;padding:1px 7px">${esc(gradeOfPct(sc.pct))}</span>` : ""}</td>`;
   };
   let html = `<div class="row" style="padding:8px 12px"><label class="row" style="margin:0;color:var(--text);font-size:14px"><input type="checkbox" id="qk" ${quick ? "checked" : ""}> Быстрый ввод: касание = ${tot ? "" : "макс. → ½ → 0 → пусто"}</label>
-    <button class="btn" id="paste">📋 Вставить из Excel</button><button class="btn" id="fill" title="Пустые клетки у писавших станут 0, ученики без единой оценки — «не писал»">Заполнить пустые нулями</button><span class="hint">Пустая клетка — не проверено, в статистику не входит. «н/п» — не писал; сам ставится тем, кто отсутствовал на уроке в день работы.</span></div>
+    <button class="btn" id="paste">📋 Вставить из Excel</button><button class="btn flat" id="susT" style="opacity:.3" title="">⋯</button><button class="btn" id="fill" title="Пустые клетки у писавших станут 0, ученики без единой оценки — «не писал»">Заполнить пустые нулями</button><span class="hint">Пустая клетка — не проверено, в статистику не входит. «н/п» — не писал; сам ставится тем, кто отсутствовал на уроке в день работы.</span></div>
     <div style="overflow:auto;max-height:calc(100dvh - 250px)"><table class="grid" id="wt"><thead><tr><th class="name">Ученик</th><th title="Не писал">н/п</th>
     ${tot ? `<th>Баллы<small>из ${fmt(workMax(w))}</small></th>` : tasks.map((t, i) => `<th style="cursor:default;min-width:54px">${esc(taskLab(t, i))}<small>${t.part ? esc(t.part) + " · " : ""}${fmt(t.max)} б.</small></th>`).join("")}
-    <th style="cursor:default">Сумма</th><th style="cursor:default">%</th><th style="cursor:default">В итог</th><th style="cursor:default">Оценка</th><th style="cursor:default" title="Дополнительные баллы РК (в баллах этой работы, можно минус). Добавляются к сумме, максимум не меняется, процент может быть больше 100">Бонус</th><th style="cursor:default" title="Выделить зелёным">🟩</th></tr></thead><tbody>`;
+    <th style="cursor:default">Сумма</th><th style="cursor:default">%</th><th style="cursor:default">В итог</th><th style="cursor:default">Оценка</th><th style="cursor:default" title="Дополнительные баллы РК (в баллах этой работы, можно минус). Добавляются к сумме, максимум не меняется, процент может быть больше 100">Бонус</th><th style="cursor:default" title="Выделить зелёным">🟩</th>${ui.showSus ? `<th style="cursor:default;opacity:.6">·</th>` : ""}</tr></thead><tbody>`;
   for (const s of st) {
     const c = resultOf(g, w.id, s.id);
     html += `<tr data-s="${s.id}"><th class="name${c && c.hl ? " hl" : ""}">${esc(s.name)}</th><td class="c"><input type="checkbox" class="na" data-s="${s.id}" ${c && c.abs ? "checked" : ""}></td>`;
     for (let i = 0; i < colCount; i++) html += cellHtml(s, i);
-    html += calcHtml(s) + `<td class="c"><input class="wb" inputmode="decimal" data-s="${s.id}" value="${c && c.b ? fmt(c.b) : ""}" placeholder="0" style="width:56px;text-align:center"></td><td class="c"><input type="checkbox" class="whl" data-s="${s.id}" ${c && c.hl ? "checked" : ""}></td></tr>`;
+    html += calcHtml(s) + `<td class="c"><input class="wb" inputmode="decimal" data-s="${s.id}" value="${c && c.b ? fmt(c.b) : ""}" placeholder="0" style="width:56px;text-align:center"></td><td class="c"><input type="checkbox" class="whl" data-s="${s.id}" ${c && c.hl ? "checked" : ""}></td>${ui.showSus ? `<td class="c"><input type="checkbox" class="wsus" data-s="${s.id}" ${c && c.sus ? "checked" : ""}></td>` : ""}</tr>`;
   }
   html += `</tbody><tfoot id="wfoot"></tfoot></table></div>`;
   box.innerHTML = html;
@@ -1360,6 +1362,7 @@ function renderWorkScores(g, w, box) {
   });
   box.querySelector("#qk").onchange = e => { ui.workQuick = e.target.checked; renderWorkScores(g, w, box); };
   box.querySelector("#paste").onclick = () => pasteDlg(g, w);
+  box.querySelector("#susT").onclick = () => { ui.showSus = !ui.showSus; renderWorkScores(g, w, box); };
   box.querySelector("#fill").onclick = () => {
     const plan = students(g).map(s => ({s, c: resultOf(g, w.id, s.id)})).filter(x => !(x.c && x.c.abs)).map(x => {
       const c = x.c || {}, has = tot ? c.t != null : Object.keys(c.p || {}).length > 0;
@@ -1377,6 +1380,7 @@ function renderWorkScores(g, w, box) {
     const t = e.target;
     if (t.classList.contains("na")) { setResult(g, w.id, t.dataset.s, c => { if (t.checked) c.abs = true; else delete c.abs; });
       renderWorkScores(g, w, box); return; }
+    if (t.classList.contains("wsus")) { setResult(g, w.id, t.dataset.s, c => { c.sus = t.checked; }); return; }
     if (t.classList.contains("whl")) { setResult(g, w.id, t.dataset.s, c => { c.hl = t.checked; }); box.querySelector(`tr[data-s="${t.dataset.s}"] th.name`).classList.toggle("hl", t.checked); return; }
     if (t.classList.contains("wb")) {
       const txt = t.value.trim().replace("−", "-"), v = txt === "" ? 0 : num(txt), c0 = resultOf(g, w.id, t.dataset.s);
@@ -1504,9 +1508,10 @@ function renderWorkStats(g, w, box) {
         return `<tr><td>Задание ${esc(taskLab(t, i))}</td>${cols.map(c => `<td>${pctTxt(c.a.tasks[i].pct)}</td>`).join("")}<td><b>${pctTxt(all.c ? all.s / all.c * 100 : null)}</b></td></tr>`; }).join("") : ""}
       </tbody></table></div>${!sameTasks && !tot ? `<div class="hint">Покомпонентное сравнение появится, когда в работах одинаковое число заданий.</div>` : ""}</div>`;
   }
-  html += `<div class="row" style="margin-bottom:30px"><button class="btn" id="wcsv">Экспорт в Excel (CSV)</button></div></div>`;
+  html += `<div class="row" style="margin-bottom:30px"><button class="btn" id="wcsv">Экспорт в Excel (CSV)</button> <button class="btn" id="wstu">📤 Таблица для учеников</button></div></div>`;
   box.innerHTML = html;
   box.querySelector("#wcsv").onclick = () => exportWorkCsv(g, w);
+  box.querySelector("#wstu").onclick = () => studentSheetDlg("work", g, w);
   wireScope();
 }
 function exportWorkCsv(g, w) {
@@ -1520,6 +1525,53 @@ function exportWorkCsv(g, w) {
   const el = document.createElement("a");
   el.href = URL.createObjectURL(new Blob(["﻿" + rows.map(r => r.map(q).join(";")).join("\r\n")], {type: "text/csv"}));
   el.download = `${g.name.replace(/[\\/:*?"<>|]/g, "_")} ${w.name.replace(/[\\/:*?"<>|]/g, "_")}.csv`; el.click();
+}
+
+// ---------- Таблицы для показа ученикам (без пометок о списывании, зелёных и прочих заметок учителя) ----------
+function shortName(n) { const p = String(n).trim().split(/\s+/); return p.length > 1 ? p[0] + " " + p.slice(1).map(x => x[0] + ".").join("") : p[0]; }
+function studentSheetDlg(kind, g, w) {
+  const work = kind === "work", tot = work && !(w.tasks || []).length;
+  modal(`<div class="hd"><div class="t"><b>Таблица для учеников</b></div></div><div class="bd">
+    <div class="hint">Получится файл, который можно открыть, показать на экране или распечатать. Пометок учителя (списывание, зелёные отметки, заметки, пропуски) в нём нет.</div>
+    <label class="row" style="margin:8px 0;color:var(--text);font-size:15px"><input type="checkbox" id="o_sh"> Фамилия и инициалы вместо полного имени</label>
+    ${work ? `${tot ? "" : `<label class="row" style="margin:8px 0;color:var(--text);font-size:15px"><input type="checkbox" id="o_t" checked> Баллы по заданиям</label>`}
+    <label class="row" style="margin:8px 0;color:var(--text);font-size:15px"><input type="checkbox" id="o_pl"> Место</label>
+    <label class="row" style="margin:8px 0;color:var(--text);font-size:15px"><input type="checkbox" id="o_st" checked> Внизу % выполнения заданий и средний результат</label>
+    <label class="row" style="margin:8px 0;color:var(--text);font-size:15px"><input type="checkbox" id="o_gr" checked> Оценка</label>`
+    : `<label class="row" style="margin:8px 0;color:var(--text);font-size:15px"><input type="checkbox" id="o_gr" checked> Оценка</label>`}
+    <label class="row" style="margin:8px 0;color:var(--text);font-size:15px"><input type="checkbox" id="o_ord"> Сортировать по результату, а не по алфавиту</label></div>
+    <div class="ft"><button class="btn flat" data-close>Отмена</button><button class="btn pri" id="ok">Скачать</button></div>`,
+  (m, close) => m.querySelector("#ok").onclick = () => {
+    const o = id => !!m.querySelector("#" + id)?.checked;
+    const nm = n => o("o_sh") ? shortName(n) : n;
+    let title, head, rows, foot = [];
+    if (work) {
+      const a = workStats(g, w), tasks = w.tasks || [];
+      title = `${w.name} · ${g.name} · ${ruDate(w.date, {day: "numeric", month: "long", year: "numeric"})}`;
+      const showT = !tot && o("o_t");
+      const hasB = a.rows.some(r => r.c && r.c.b);
+      head = ["Ученик", ...(showT ? tasks.map((t, i) => `${esc(taskLab(t, i))}<small>${fmt(t.max)}</small>`) : []), ...(hasB ? ["Бонус"] : []), `Баллы<small>из ${fmt(workMax(w))}</small>`, "%", ...(o("o_gr") ? ["Оценка"] : []), ...(o("o_pl") ? ["Место"] : [])];
+      let rs = a.rows.map(r => ({r, key: r.sc ? r.sc.pct : -1}));
+      rs = o("o_ord") ? rs.sort((x, y) => y.key - x.key) : rs;
+      rows = rs.map(({r}) => [nm(r.s.name), ...(showT ? tasks.map((t, i) => r.c && !r.c.abs && r.c.p?.[i] != null ? fmt(r.c.p[i]) : "") : []),
+        ...(hasB ? [r.c && r.c.b ? (r.c.b > 0 ? "+" : "") + fmt(r.c.b) : ""] : []), r.sc ? fmt(r1(r.sc.sum)) : r.c && r.c.abs ? "н/п" : "", r.sc ? Math.round(r.sc.pct) + "%" : "", ...(o("o_gr") ? [r.sc ? gradeOfPct(r.sc.pct) : ""] : []), ...(o("o_pl") ? [r.place || ""] : [])]);
+      if (o("o_st") && a.done.length) foot = [["Выполнили, %", ...(showT ? a.tasks.map(t => t.pct == null ? "" : Math.round(t.pct) + "%") : []), ...(hasB ? [""] : []), "", Math.round(a.avg) + "%", ...(o("o_gr") ? [""] : []), ...(o("o_pl") ? [""] : [])]];
+    } else {
+      const ws = workList(g), st = students(g).map(x => ({s: x, r: summary(g, x.id)}));
+      title = `Итоги · ${g.name} · ${ruDate(todayIso(), {day: "numeric", month: "long", year: "numeric"})}`;
+      head = ["Ученик", ...ws.map(x => `${esc(x.name)}<small>${ruDate(x.date, {day: "2-digit", month: "2-digit"})}</small>`), "Текущие", "Итоговая", "Всего", ...(o("o_gr") ? ["Оценка"] : [])];
+      let rs = o("o_ord") ? [...st].sort((x, y) => y.r.total - x.r.total) : st;
+      rows = rs.map(({s: x, r}) => [nm(x.name), ...ws.map(w2 => { const y = r.rk.find(z => z.w.id === w2.id); return y && y.sc ? Math.round(y.sc.pct) + "%" : (resultOf(g, w2.id, x.id)?.abs ? "н/п" : ""); }),
+        fmt(r1(r.cw + r.bonus)), r.hasExam ? fmt(r.exam) : "", fmt(r1(r.total)), ...(o("o_gr") ? [r.grade || ""] : [])]);
+    }
+    const css = "body{font-family:system-ui,Arial,sans-serif;margin:24px;color:#222}h1{font-size:20px}table{border-collapse:collapse}th,td{border:1px solid #bbb;padding:5px 9px;text-align:center}th{background:#eef1f7}td:first-child,th:first-child{text-align:left;white-space:nowrap}small{display:block;font-weight:400;color:#666}tfoot td,tr.f td{background:#f6f6f6;font-weight:600}@media print{body{margin:8mm}}";
+    const html = `<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title><style>${css}</style><h1>${esc(title)}</h1>
+      <table><thead><tr>${head.map(h => `<th>${h}</th>`).join("")}</tr></thead><tbody>${rows.map(r => `<tr>${r.map(c => `<td>${esc(c)}</td>`).join("")}</tr>`).join("")}${foot.map(r => `<tr class="f">${r.map(c => `<td>${esc(c)}</td>`).join("")}</tr>`).join("")}</tbody></table></html>`;
+    const el = document.createElement("a");
+    el.href = URL.createObjectURL(new Blob([html], {type: "text/html"}));
+    el.download = title.split(" · ").slice(0, 2).join(" ").replace(/[\\/:*?"<>|]/g, "_") + ".html"; el.click();
+    close();
+  });
 }
 
 // ---------- Итоги ----------
@@ -1584,7 +1636,7 @@ function renderSummary(g) {
       ${th("rk", "РК<small>средний %</small>")}${th("bonus", "Доп.<small>баллы</small>")}
       ${s.categories.map(c => c.id === ac ? th("att", "Посещено<small>из прошедших</small>") : th("cat:" + c.id, `${esc(c.name)}${c.cap > 0 ? `<small>до ${fmt(c.cap)}</small>` : ""}`)).join("")}
       ${th("absU", "Пропуски<small>неуваж.</small>")}${th("absE", "Пропуски<small>уваж.</small>")}`;
-    body = rows.map((x, n) => `<tr class="${x.risk ? "risk" : ""}"><td class="hint">${n + 1}</td><td class="n" data-s="${x.s.id}">${x.risk ? `<span title="${esc(x.risk)}">⚠ </span>` : ""}${esc(x.s.name)}</td>
+    body = rows.map((x, n) => `<tr class="${x.risk ? "risk" : ""}"><td class="hint">${n + 1}</td><td class="n" data-s="${x.s.id}">${x.risk ? `<span title="${esc(x.risk)}">⚠ </span>` : ""}${esc(x.s.name)}${x.r.sus.length >= 2 ? ` <small style="color:var(--sub);opacity:.7" title="Возможное списывание: ${esc(x.r.sus.join(", "))}">⚑${x.r.sus.length}</small>` : ""}</td>
       <td><b style="font-size:17px">${fmt(x.r.total)}</b></td><td>${x.r.grade ? `<span class="grade" style="background:${gradeColor(x.r.grade)}">${esc(x.r.grade)}</span>` : ""}</td>
       <td><b>${fmt(x.r.cw)}</b></td><td><input class="num" inputmode="decimal" data-ex="${x.s.id}" value="${x.r.hasExam ? fmt(x.r.exam) : ""}" placeholder="—"></td>
       <td title="${x.r.rk.filter(y => y.sc).map(y => y.w.name + ": " + pctTxt(y.sc.pct)).join(", ")}">${x.r.rkAvg == null ? `<span class="hint">—</span>` : `<b>${pctTxt(x.r.rkAvg)}</b>`}</td>
@@ -1607,7 +1659,7 @@ function renderSummary(g) {
     <input type="text" id="q" placeholder="🔍 Поиск ученика" value="${esc(ui.sumQ)}" style="width:170px">
     <select id="det"><option value="">Кратко</option><option value="all" ${det === "all" ? "selected" : ""}>Подробно: все работы</option>
       ${s.categories.map(c => `<option value="${c.id}" ${det === c.id ? "selected" : ""}>Подробно: ${esc(c.name)}</option>`).join("")}</select>
-    <span>Средний: <b>${avg}</b></span><span class="hint">${dist}</span><button class="btn flat" id="csv" style="margin-left:auto">Экспорт в Excel</button></div>
+    <span>Средний: <b>${avg}</b></span><span class="hint">${dist}</span><button class="btn flat" id="stu" style="margin-left:auto">📤 Для учеников</button><button class="btn flat" id="csv">Экспорт в Excel</button></div>
     <div style="overflow:auto;height:calc(100% - 58px)"><table class="sum"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>
     ${all.length ? (rows.length ? "" : `<div class="empty">Никого не найдено</div>`) : `<div class="empty">Нет учеников</div>`}
     ${det && !dcols.length && !wcols.length && all.length ? `<div class="empty">В этой категории отметок пока нет</div>` : ""}
@@ -1622,6 +1674,7 @@ function renderSummary(g) {
   main.querySelectorAll("td[data-l]").forEach(td => td.onclick = () => markDlg(g, td.dataset.sid, td.dataset.l));
   main.querySelectorAll("td[data-w]").forEach(td => td.onclick = () => { ui.work = td.dataset.w; ui.workView = "scores"; ui.tab = "works"; render(); });
   main.querySelector("#csv").onclick = () => exportCsv(g);
+  main.querySelector("#stu").onclick = () => studentSheetDlg("summary", g);
 }
 function exportCsv(g) {
   const q = v => { v = String(v ?? ""); return /[;"\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v; };
