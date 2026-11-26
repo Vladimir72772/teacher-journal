@@ -164,7 +164,6 @@ table.sum{border-collapse:collapse;background:var(--card);min-width:100%}
   <button data-tab="lessons">Уроки</button>
   <button data-tab="students">Ученики</button>
   <button data-tab="works">Работы</button>
-  <button data-tab="bonus">Бонусы</button>
   <button data-tab="summary">Итоги</button>
   <button data-tab="plan">План баллов</button>
   <button data-tab="income">Доход</button>
@@ -279,13 +278,12 @@ function mergeDb(into, other) {
     let g = into.groups[gid];
     if (!g) { into.groups[gid] = og; ch = true; continue; }
     if ((og.ts || 0) > (g.ts || 0)) { g.name = og.name; g.deleted = og.deleted; g.link = og.link; g.ts = og.ts; ch = true; }
-    g.students ||= {}; g.lessons ||= {}; g.marks ||= {}; g.exam ||= {}; g.works ||= {}; g.results ||= {}; g.bonus ||= {};
+    g.students ||= {}; g.lessons ||= {}; g.marks ||= {}; g.exam ||= {}; g.works ||= {}; g.results ||= {};
     ch = mergeMap(g.students, og.students) || ch;
     ch = mergeMap(g.works, og.works) || ch;
     for (const wid in og.results || {}) { g.results[wid] ||= {}; ch = mergeMap(g.results[wid], og.results[wid]) || ch; }
     ch = mergeMap(g.lessons, og.lessons) || ch;
     ch = mergeMap(g.exam, og.exam) || ch;
-    ch = mergeMap(g.bonus, og.bonus) || ch;
     for (const lid in og.marks || {}) { g.marks[lid] ||= {}; ch = mergeMap(g.marks[lid], og.marks[lid]) || ch; }
   }
   if (into === db) { ensureSettings(); if (reconcileLinks()) ch = true; }
@@ -428,7 +426,7 @@ function summary(g, sid) {
   for (const k in raw) cw += raw[k];
   const cwRaw = cw; cw = Math.max(0, Math.min(s.courseworkMax, cw));
   const e = g.exam[sid]; const hasExam = e && e.v != null;
-  const exam = hasExam ? Math.min(e.v, s.examMax) : 0, bonus = g.bonus?.[sid]?.v || 0, total = cw + exam + bonus;
+  const exam = hasExam ? Math.min(e.v, s.examMax) : 0, bonus = rk.reduce((a, y) => a + (resultOf(g, y.w.id, sid)?.b || 0), 0), total = cw + exam + bonus;
   const scale = [...s.gradeScale].sort((a, b) => b.min - a.min);
   const grade = (scale.find(x => total + 1e-9 >= x.min) || {}).grade || "";
   return {bonus, cats, cw, cwRaw, exam, hasExam, total, grade, absU, absE, past, attended, rk, rkAvg};
@@ -748,7 +746,7 @@ function newGroupDlg(copyFrom) {
   (m, close) => {
     m.querySelector("#nm").focus();
     m.querySelector("#ok").onclick = () => {
-      const g = {id: uid(), name: m.querySelector("#nm").value.trim() || "Новая группа", ts: now(), students: {}, lessons: {}, marks: {}, exam: {}, works: {}, results: {}, bonus: {}};
+      const g = {id: uid(), name: m.querySelector("#nm").value.trim() || "Новая группа", ts: now(), students: {}, lessons: {}, marks: {}, exam: {}, works: {}, results: {}};
       const src = db.groups[m.querySelector("#cp").value];
       if (src) for (const s of students(src)) { const id = uid(); g.students[id] = {id, name: s.name, note: s.note || "", ts: now()}; }
       db.groups[g.id] = g; ui.group = g.id; localStorage.setItem("tj-group", g.id);
@@ -770,7 +768,7 @@ function render() {
     main.querySelector("#ng").onclick = () => newGroupDlg();
     return;
   }
-  ({journal: renderJournal, lessons: renderLessons, students: renderStudents, works: renderWorks, bonus: renderBonus, summary: renderSummary, plan: renderPlan, income: renderIncome, settings: renderSettings})[ui.tab](g);
+  ({journal: renderJournal, lessons: renderLessons, students: renderStudents, works: renderWorks, summary: renderSummary, plan: renderPlan, income: renderIncome, settings: renderSettings})[ui.tab](g);
 }
 document.querySelectorAll("#tabs button").forEach(b => b.onclick = () => {
   if (b.dataset.tab === "works" && ui.tab === "works") ui.work = null;
@@ -799,7 +797,7 @@ function renderJournal(g) {
     html += `</tr></thead><tbody>`;
     for (const s of st) {
       const t = totals[s.id];
-      html += `<tr><th class="name${hl(g, s.id)}" data-s="${s.id}">${esc(s.name)}<span class="tot" style="color:${gradeColor(t.grade)}">${fmt(t.total)}</span></th>`;
+      html += `<tr><th class="name" data-s="${s.id}">${esc(s.name)}<span class="tot" style="color:${gradeColor(t.grade)}">${fmt(t.total)}</span></th>`;
       for (const l of ls) html += cellHtml(g, l, s, today);
       html += `</tr>`;
     }
@@ -1066,7 +1064,7 @@ function renderStudents(g) {
     <div class="row" style="margin-bottom:10px"><span class="hint grow">Учеников: ${st.length}</span>
       <button class="btn flat" id="ren">Переименовать группу</button><button class="btn flat" id="cp">Новая группа с этими учениками</button><button class="btn dang" id="dg">Удалить группу</button></div>
     ${st.map((s, i) => `<div class="item" data-s="${s.id}"><span class="hint" style="width:24px;text-align:right">${i + 1}</span>
-      <div class="grow"><span class="${hl(g, s.id).trim()}">${esc(s.name)}</span>${s.note ? `<div class="hint">${esc(s.note)}</div>` : ""}</div>
+      <div class="grow">${esc(s.name)}${s.note ? `<div class="hint">${esc(s.note)}</div>` : ""}</div>
       <button class="btn flat" data-ren="${s.id}">✎</button><button class="btn flat" data-del="${s.id}">✕</button></div>`).join("")
     || `<div class="empty">Учеников пока нет. Нажмите «＋» и вставьте список класса — по одному ФИО в строке.</div>`}
     <div style="height:80px"></div></div><button class="fab" id="add">＋</button>`;
@@ -1131,7 +1129,6 @@ const VERDICTS = [[40, "проблема", "neg"], [70, "средне", "mid"], 
 const verdictOf = p => p == null ? null : VERDICTS.find(v => p < v[0]);
 const pctTxt = p => p == null ? "—" : Math.round(p) + "%";
 const taskLab = (t, i) => (t && t.lab) || String(i + 1);
-const hl = (g, sid) => g.bonus?.[sid]?.hl ? " hl" : "";
 const normName = t => String(t).toLowerCase().replace(/ё/g, "е").replace(/\s+/g, " ").trim();
 const clamp = (v, a, b) => Math.min(Math.max(v, a), b);
 const r1 = v => Math.round(v * 10) / 10;
@@ -1142,7 +1139,8 @@ function setResult(g, wid, sid, mut) {
   const cur = m[sid] ? JSON.parse(JSON.stringify(m[sid])) : {};
   mut(cur); cur.ts = now();
   if (cur.p && !Object.keys(cur.p).length) delete cur.p;
-  m[sid] = (!cur.abs && cur.t == null && !cur.p) ? {ts: cur.ts} : cur;
+  if (!cur.b) delete cur.b; if (!cur.hl) delete cur.hl;
+  m[sid] = (!cur.abs && cur.t == null && !cur.p && cur.b == null && !cur.hl) ? {ts: cur.ts} : cur;
   changed();
 }
 const resultOf = (g, wid, sid) => (g.results?.[wid] || {})[sid];
@@ -1323,12 +1321,12 @@ function renderWorkScores(g, w, box) {
     <button class="btn" id="paste">📋 Вставить из Excel</button><span class="hint">Пустая клетка — не проверено, в статистику не входит. «н/п» — не писал.</span></div>
     <div style="overflow:auto;max-height:calc(100dvh - 250px)"><table class="grid" id="wt"><thead><tr><th class="name">Ученик</th><th title="Не писал">н/п</th>
     ${tot ? `<th>Баллы<small>из ${fmt(workMax(w))}</small></th>` : tasks.map((t, i) => `<th style="cursor:default;min-width:54px">${esc(taskLab(t, i))}<small>${t.part ? esc(t.part) + " · " : ""}${fmt(t.max)} б.</small></th>`).join("")}
-    <th style="cursor:default">Сумма</th><th style="cursor:default">%</th><th style="cursor:default">В итог</th><th style="cursor:default">Оценка</th></tr></thead><tbody>`;
+    <th style="cursor:default">Сумма</th><th style="cursor:default">%</th><th style="cursor:default">В итог</th><th style="cursor:default">Оценка</th><th style="cursor:default" title="Дополнительные баллы за эту работу (можно минус)">Бонус</th><th style="cursor:default" title="Выделить зелёным">🟩</th></tr></thead><tbody>`;
   for (const s of st) {
     const c = resultOf(g, w.id, s.id);
-    html += `<tr data-s="${s.id}"><th class="name${hl(g, s.id)}">${esc(s.name)}</th><td class="c"><input type="checkbox" class="na" data-s="${s.id}" ${c && c.abs ? "checked" : ""}></td>`;
+    html += `<tr data-s="${s.id}"><th class="name${c && c.hl ? " hl" : ""}">${esc(s.name)}</th><td class="c"><input type="checkbox" class="na" data-s="${s.id}" ${c && c.abs ? "checked" : ""}></td>`;
     for (let i = 0; i < colCount; i++) html += cellHtml(s, i);
-    html += calcHtml(s) + `</tr>`;
+    html += calcHtml(s) + `<td class="c"><input class="wb" inputmode="decimal" data-s="${s.id}" value="${c && c.b ? fmt(c.b) : ""}" placeholder="0" style="width:56px;text-align:center"></td><td class="c"><input type="checkbox" class="whl" data-s="${s.id}" ${c && c.hl ? "checked" : ""}></td></tr>`;
   }
   html += `</tbody><tfoot id="wfoot"></tfoot></table></div>`;
   box.innerHTML = html;
@@ -1355,6 +1353,12 @@ function renderWorkScores(g, w, box) {
     const t = e.target;
     if (t.classList.contains("na")) { setResult(g, w.id, t.dataset.s, c => { if (t.checked) c.abs = true; else delete c.abs; });
       renderWorkScores(g, w, box); return; }
+    if (t.classList.contains("whl")) { setResult(g, w.id, t.dataset.s, c => { c.hl = t.checked; }); box.querySelector(`tr[data-s="${t.dataset.s}"] th.name`).classList.toggle("hl", t.checked); return; }
+    if (t.classList.contains("wb")) {
+      const txt = t.value.trim().replace("−", "-"), v = txt === "" ? 0 : num(txt), c0 = resultOf(g, w.id, t.dataset.s);
+      if (v == null) { toast("Нужно число, например 2 или -1"); t.value = c0 && c0.b ? fmt(c0.b) : ""; return; }
+      setResult(g, w.id, t.dataset.s, c => { c.b = v; }); t.value = v ? fmt(v) : ""; return;
+    }
     if (!t.classList.contains("wi")) return;
     const i = +t.dataset.i, txt = t.value.trim(), v = txt === "" ? null : num(txt);
     if (txt !== "" && (v == null || v < 0)) { toast("Нужно число от 0"); const c = resultOf(g, w.id, t.dataset.s), old = c ? (tot ? c.t : c.p?.[i]) : null; t.value = old == null ? "" : fmt(old); return; }
@@ -1460,12 +1464,12 @@ function renderWorkStats(g, w, box) {
   }
   const prevPct = sid => prevA ? (prevA.rows.find(r => r.s.id === sid)?.sc?.pct ?? null) : null;
   const ranked = [...a.done].sort((x, y) => x.place - y.place), rest = a.rows.filter(r => !r.sc);
-  html += `<div class="card"><h3>Ученики</h3><div style="overflow-x:auto"><table class="plan"><thead><tr><th>Место</th><th>Ученик</th>${a.multi ? "<th>Группа</th>" : ""}<th>Баллы</th><th>%</th><th>Оценка</th><th>В итог</th>${prev ? `<th>К «${esc(prev.name)}»</th>` : ""}</tr></thead><tbody>
+  html += `<div class="card"><h3>Ученики</h3><div style="overflow-x:auto"><table class="plan"><thead><tr><th>Место</th><th>Ученик</th>${a.multi ? "<th>Группа</th>" : ""}<th>Баллы</th><th>%</th><th>Оценка</th><th>В итог</th><th>Бонус</th>${prev ? `<th>К «${esc(prev.name)}»</th>` : ""}</tr></thead><tbody>
     ${ranked.map(r => { const pp = prevPct(r.s.id), d = pp == null ? null : Math.round(r.sc.pct - pp);
-      return `<tr><td>${r.place}</td><td>${esc(r.s.name)}</td>${a.multi ? `<td>${esc(r.g.name)}</td>` : ""}<td>${fmt(r.sc.sum)} из ${fmt(r.sc.max)}</td><td><b>${pctTxt(r.sc.pct)}</b></td>
-      <td><span class="grade" style="background:${gradeColor(gradeOfPct(r.sc.pct))};min-width:0;padding:1px 7px">${esc(gradeOfPct(r.sc.pct))}</span></td><td>${fmt(r1(r.sc.pts))}</td>
+      return `<tr><td>${r.place}</td><td class="${r.c && r.c.hl ? "hl" : ""}">${esc(r.s.name)}</td>${a.multi ? `<td>${esc(r.g.name)}</td>` : ""}<td>${fmt(r.sc.sum)} из ${fmt(r.sc.max)}</td><td><b>${pctTxt(r.sc.pct)}</b></td>
+      <td><span class="grade" style="background:${gradeColor(gradeOfPct(r.sc.pct))};min-width:0;padding:1px 7px">${esc(gradeOfPct(r.sc.pct))}</span></td><td>${fmt(r1(r.sc.pts))}</td><td class="${r.c && r.c.b ? (r.c.b > 0 ? "pos" : "neg") : ""}">${r.c && r.c.b ? (r.c.b > 0 ? "+" : "") + fmt(r.c.b) : ""}</td>
       ${prev ? `<td class="${d == null ? "" : d >= 0 ? "pos" : "neg"}">${d == null ? "—" : (d >= 0 ? "▲ +" : "▼ ") + d + " п.п."}</td>` : ""}</tr>`; }).join("")}
-    ${rest.map(r => `<tr style="color:var(--sub)"><td>—</td><td>${esc(r.s.name)}</td><td colspan="${(prev ? 5 : 4) + (a.multi ? 1 : 0)}">${r.c && r.c.abs ? "не писал" : "не проверен"}</td></tr>`).join("")}</tbody></table></div></div>`;
+    ${rest.map(r => `<tr style="color:var(--sub)"><td>—</td><td>${esc(r.s.name)}</td><td colspan="${(prev ? 6 : 5) + (a.multi ? 1 : 0)}">${r.c && r.c.abs ? "не писал" : "не проверен"}</td></tr>`).join("")}</tbody></table></div></div>`;
   if (cols.length > 1) {
     const sameTasks = !tot && cols.every(c => (c.w.tasks || []).length === tasks.length);
     html += `<div class="card"><h3>Сравнение групп</h3><div style="overflow-x:auto"><table class="plan"><thead><tr><th></th>${cols.map(c => `<th>${esc(c.g.name)}</th>`).join("")}${cols.length > 1 ? `<th>Вместе</th>` : ""}</tr></thead><tbody>
@@ -1492,43 +1496,6 @@ function exportWorkCsv(g, w) {
   const el = document.createElement("a");
   el.href = URL.createObjectURL(new Blob(["﻿" + rows.map(r => r.map(q).join(";")).join("\r\n")], {type: "text/csv"}));
   el.download = `${g.name.replace(/[\\/:*?"<>|]/g, "_")} ${w.name.replace(/[\\/:*?"<>|]/g, "_")}.csv`; el.click();
-}
-
-// ---------- Бонусы: ручные доп. баллы (+/−) и зелёное выделение ----------
-function setBonus(g, sid, mut) {
-  g.bonus ||= {};
-  const cur = {...(g.bonus[sid] || {})}; mut(cur);
-  if (!cur.v) delete cur.v; if (!cur.hl) delete cur.hl; if (!cur.note) delete cur.note;
-  cur.ts = now(); g.bonus[sid] = cur; changed();
-}
-function renderBonus(g) {
-  const st = students(g), sum = st.reduce((a, s) => a + (g.bonus?.[s.id]?.v || 0), 0), nHl = st.filter(s => g.bonus?.[s.id]?.hl).length;
-  const row = s => { const b = g.bonus?.[s.id] || {};
-    return `<tr data-s="${s.id}"><th class="name${hl(g, s.id)}" style="text-align:left">${esc(s.name)}</th>
-      <td class="c"><input type="checkbox" class="bh" ${b.hl ? "checked" : ""} title="Выделить зелёным"></td>
-      <td class="c" style="white-space:nowrap"><button class="btn flat bm" data-d="-1">−1</button><input class="num bv" inputmode="decimal" value="${b.v ? fmt(b.v) : ""}" placeholder="0" style="width:64px"><button class="btn flat bm" data-d="1">+1</button></td>
-      <td><input type="text" class="bn" value="${esc(b.note || "")}" placeholder="за что" style="width:100%;min-width:140px"></td></tr>`; };
-  main.innerHTML = `<div class="pad"><div class="card"><div class="hint">Здесь вы сами ставите ученикам дополнительные баллы (плюс или минус) и отмечаете зелёным тех, кто услышал просьбу. Зелёная подсветка видна в журнале, итогах, списках и таблицах РК. Баллы добавляются к общему итогу сверх лимитов категорий.</div>
-    <div class="row" style="margin-top:6px"><span>Всего доп. баллов: <b id="bs">${sum > 0 ? "+" : ""}${fmt(sum)}</b></span><span class="hint">· выделено зелёным: <b id="bh">${nHl}</b></span></div></div>
-    <div style="overflow:auto"><table class="plan" id="bt"><thead><tr><th>Ученик</th><th title="Выделить зелёным">🟩</th><th>Доп. баллы</th><th>Заметка</th></tr></thead><tbody>${st.map(row).join("")}</tbody></table></div></div>`;
-  const upd = () => { const ss = students(g), t = ss.reduce((a, s) => a + (g.bonus?.[s.id]?.v || 0), 0);
-    main.querySelector("#bs").textContent = (t > 0 ? "+" : "") + fmt(t); main.querySelector("#bh").textContent = ss.filter(s => g.bonus?.[s.id]?.hl).length; };
-  const tr = e => e.target.closest("tr[data-s]");
-  main.querySelector("#bt").addEventListener("change", e => {
-    const r = tr(e); if (!r) return; const sid = r.dataset.s, t = e.target;
-    if (t.classList.contains("bh")) { setBonus(g, sid, b => { b.hl = t.checked; }); r.querySelector("th").classList.toggle("hl", t.checked); }
-    else if (t.classList.contains("bv")) {
-      const txt = t.value.trim().replace("−", "-"), v = txt === "" ? 0 : num(txt);
-      if (v == null) { toast("Нужно число, например 2 или -1"); t.value = g.bonus?.[sid]?.v ? fmt(g.bonus[sid].v) : ""; return; }
-      setBonus(g, sid, b => { b.v = v; }); t.value = v ? fmt(v) : "";
-    } else if (t.classList.contains("bn")) setBonus(g, sid, b => { b.note = t.value.trim(); });
-    upd();
-  });
-  main.querySelector("#bt").addEventListener("click", e => {
-    const t = e.target.closest(".bm"); if (!t) return; const r = tr(e), sid = r.dataset.s, inp = r.querySelector(".bv");
-    const v = Math.round(((g.bonus?.[sid]?.v || 0) + +t.dataset.d) * 100) / 100;
-    setBonus(g, sid, b => { b.v = v; }); inp.value = v ? fmt(v) : ""; upd();
-  });
 }
 
 // ---------- Итоги ----------
@@ -1593,7 +1560,7 @@ function renderSummary(g) {
       ${th("rk", "РК<small>средний %</small>")}${th("bonus", "Доп.<small>баллы</small>")}
       ${s.categories.map(c => c.id === ac ? th("att", "Посещено<small>из прошедших</small>") : th("cat:" + c.id, `${esc(c.name)}${c.cap > 0 ? `<small>до ${fmt(c.cap)}</small>` : ""}`)).join("")}
       ${th("absU", "Пропуски<small>неуваж.</small>")}${th("absE", "Пропуски<small>уваж.</small>")}`;
-    body = rows.map((x, n) => `<tr class="${x.risk ? "risk" : ""}"><td class="hint">${n + 1}</td><td class="n${hl(g, x.s.id)}" data-s="${x.s.id}">${x.risk ? `<span title="${esc(x.risk)}">⚠ </span>` : ""}${esc(x.s.name)}</td>
+    body = rows.map((x, n) => `<tr class="${x.risk ? "risk" : ""}"><td class="hint">${n + 1}</td><td class="n" data-s="${x.s.id}">${x.risk ? `<span title="${esc(x.risk)}">⚠ </span>` : ""}${esc(x.s.name)}</td>
       <td><b style="font-size:17px">${fmt(x.r.total)}</b></td><td>${x.r.grade ? `<span class="grade" style="background:${gradeColor(x.r.grade)}">${esc(x.r.grade)}</span>` : ""}</td>
       <td><b>${fmt(x.r.cw)}</b></td><td><input class="num" inputmode="decimal" data-ex="${x.s.id}" value="${x.r.hasExam ? fmt(x.r.exam) : ""}" placeholder="—"></td>
       <td title="${x.r.rk.filter(y => y.sc).map(y => y.w.name + ": " + pctTxt(y.sc.pct)).join(", ")}">${x.r.rkAvg == null ? `<span class="hint">—</span>` : `<b>${pctTxt(x.r.rkAvg)}</b>`}</td>
@@ -1604,7 +1571,7 @@ function renderSummary(g) {
     head = `${th("name", "Ученик", "n")}${dcols.map(d => th("l:" + d.l.id, `${esc(d.lab)}<small>${ruDate(d.l.date, {day: "2-digit", month: "2-digit"})}</small>`)).join("")}
       ${wcols.map(w => th("w:" + w.id, `${esc(w.name)}<small>${ruDate(w.date, {day: "2-digit", month: "2-digit"})} · ${fmt(workWeight(w))} б.</small>`)).join("")}
       ${detCats.map(c => th("cat:" + c.id, `${esc(c.name)}${c.cap > 0 ? `<small>до ${fmt(c.cap)}</small>` : ""}`, "sub")).join("")}${th("total", "Всего", "sub")}`;
-    body = rows.map(x => `<tr class="${x.risk ? "risk" : ""}"><td class="n${hl(g, x.s.id)}" data-s="${x.s.id}">${esc(x.s.name)}</td>
+    body = rows.map(x => `<tr class="${x.risk ? "risk" : ""}"><td class="n" data-s="${x.s.id}">${esc(x.s.name)}</td>
       ${dcols.map(d => { const m = cellDet(x.s.id, d.l.id), a = cellAbsence(cellMarks(g, d.l.id, x.s.id));
         return `<td class="d ${m.length ? ptsCls(cellPoints(m)) : ""}" data-l="${d.l.id}" data-sid="${x.s.id}" title="${esc(d.l.topic)}">${m.length ? esc(cellText(m)) : a ? `<span class="hint">${a === 2 ? "Н" : "УП"}</span>` : `<span class="hint">—</span>`}</td>`; }).join("")}
       ${wcols.map(w => { const y = x.r.rk.find(z => z.w.id === w.id), sc = y && y.sc;
