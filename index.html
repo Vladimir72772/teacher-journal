@@ -341,7 +341,52 @@ const linkSet = g => g.link ? groups().filter(x => x.link === g.link) : [g];
 // ================== Доступ к данным ==================
 const S = () => db.settings;
 const groups = () => Object.values(db.groups).filter(g => !g.deleted).sort((a, b) => collator.compare(a.name, b.name));
-const G = () => { const g = db.groups[ui.group]; return g && !g.deleted ? g : null; };
+const isClass = id => typeof id === "string" && id.startsWith("class:");
+const groupById = id => isClass(id) ? classGroup(id.slice(6)) : (db.groups[id] && !db.groups[id].deleted ? db.groups[id] : null);
+const G = () => groupById(ui.group);
+// «Класс» = несколько связанных групп как одна: ученики всех групп, общие уроки и РК.
+// Это лишь представление: каждая отметка записывается в настоящую группу ученика.
+function classGroup(link) {
+  const parts = () => Object.values(db.groups).filter(x => x.link === link && !x.deleted).sort((a, b) => a.id < b.id ? -1 : 1);
+  if (parts().length < 2) return null;
+  const prim = () => parts()[0];
+  const ownerOf = sid => parts().find(x => x.students && sid in x.students);
+  const owner = sid => ownerOf(sid) || prim();
+  // id урока / работы главной группы → id такого же элемента в группе p
+  const sib = (p, coll, id) => {
+    const pr = prim(); if (p === pr) return id;
+    const lk = pr[coll]?.[id]?.lk; if (!lk) return id;
+    const f = Object.values(p[coll] || {}).find(x => x.lk === lk); return f ? f.id : id;
+  };
+  const strKey = k => typeof k === "string";
+  const inner = (coll, scope, id) => new Proxy({}, {
+    get: (_, sid) => strKey(sid) ? ((owner(sid)[coll] || {})[sib(owner(sid), scope, id)] || {})[sid] : undefined,
+    set: (_, sid, v) => { const o = owner(sid); o[coll] ||= {}; (o[coll][sib(o, scope, id)] ||= {})[sid] = v; return true; },
+    has: (_, sid) => strKey(sid) && sid in ((owner(sid)[coll] || {})[sib(owner(sid), scope, id)] || {}),
+    ownKeys: () => parts().flatMap(x => Object.keys((x[coll] || {})[sib(x, scope, id)] || {})),
+    getOwnPropertyDescriptor: (_, sid) => { const v = ((owner(sid)[coll] || {})[sib(owner(sid), scope, id)] || {})[sid]; return v === undefined ? undefined : {value: v, enumerable: true, configurable: true, writable: true}; },
+  });
+  const byId = (coll, scope) => new Proxy({}, { get: (_, id) => strKey(id) ? inner(coll, scope, id) : undefined });
+  const flat = coll => new Proxy({}, {
+    get: (_, sid) => strKey(sid) ? (owner(sid)[coll] || {})[sid] : undefined,
+    set: (_, sid, v) => { const o = owner(sid); o[coll] ||= {}; o[coll][sid] = v; return true; },
+    has: (_, sid) => strKey(sid) && sid in (owner(sid)[coll] || {}),
+    ownKeys: () => parts().flatMap(x => Object.keys(x[coll] || {})),
+    getOwnPropertyDescriptor: (_, sid) => { const v = (owner(sid)[coll] || {})[sid]; return v === undefined ? undefined : {value: v, enumerable: true, configurable: true, writable: true}; },
+  });
+  const students = new Proxy({}, {
+    get: (_, sid) => strKey(sid) ? parts().map(x => x.students[sid]).find(Boolean) : undefined,
+    set: (_, sid, v) => { const o = ownerOf(sid) || db.groups[ui.addGroup] || prim(); o.students[sid] = v; return true; },
+    has: (_, sid) => strKey(sid) && !!ownerOf(sid),
+    ownKeys: () => parts().flatMap(x => Object.keys(x.students || {})),
+    getOwnPropertyDescriptor: (_, sid) => { const v = ownerOf(sid)?.students[sid]; return v === undefined ? undefined : {value: v, enumerable: true, configurable: true, writable: true}; },
+  });
+  return {id: "class:" + link, link, virtual: true, deleted: false, ts: 0, ownerOf: sid => owner(sid), parts,
+    get name() { return parts().map(x => x.name).join(" + "); },
+    get lessons() { return prim().lessons; }, get works() { return prim().works; },
+    students, exam: flat("exam"), marks: byId("marks", "lessons"), results: byId("results", "works")};
+}
+const grpTag = (g, sid) => g.virtual ? ` <small class="hint" style="font-weight:400">${esc(g.ownerOf(sid).name.replace(/^Группа\s*/, "гр. "))}</small>` : "";
 const students = g => Object.values(g.students).filter(s => !s.deleted).sort((a, b) => collator.compare(a.name, b.name));
 const lessons = g => Object.values(g.lessons).filter(l => !l.deleted).sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : (a.ts - b.ts));
 const typeOf = id => S().markTypes.find(t => t.id === id);
@@ -379,7 +424,7 @@ function setCell(g, lid, sid, m) {
 }
 function undo() {
   const b = undoStack.pop(); if (!b) return toast("Отменять нечего");
-  const g = db.groups[b.gid]; if (!g) return;
+  const g = groupById(b.gid); if (!g) return;
   for (const x of b.ch) (g.marks[x.lid] ||= {})[x.sid] = {m: x.m, ts: now()};
   changed(); if (b.gid !== ui.group) { ui.group = b.gid; localStorage.setItem("tj-group", b.gid); }
   render(); toast("Отменено" + (b.label ? ": " + b.label : "") + (b.ch.length > 1 ? " (" + b.ch.length + " отметок)" : ""));
@@ -730,7 +775,9 @@ function renderGroups() {
   const sel = document.getElementById("groupSel");
   const gs = groups();
   if (!G() && gs.length) ui.group = gs[0].id;
-  sel.innerHTML = gs.map(g => `<option value="${g.id}" ${g.id === ui.group ? "selected" : ""}>${esc(g.name)}</option>`).join("")
+  const links = [...new Set(gs.filter(g => g.link).map(g => g.link))].filter(l => gs.filter(g => g.link === l).length > 1);
+  sel.innerHTML = links.map(l => `<option value="class:${l}" ${ui.group === "class:" + l ? "selected" : ""}>Класс: ${esc(gs.filter(g => g.link === l).map(g => g.name).join(" + "))}</option>`).join("")
+    + gs.map(g => `<option value="${g.id}" ${g.id === ui.group ? "selected" : ""}>${esc(g.name)}</option>`).join("")
     + `<option value="__new">＋ Новая группа…</option>`;
   if (!gs.length) sel.value = "__new";
 }
@@ -1064,9 +1111,10 @@ function renderStudents(g) {
   const st = students(g);
   main.innerHTML = `<div class="pad">
     <div class="row" style="margin-bottom:10px"><span class="hint grow">Учеников: ${st.length}</span>
-      <button class="btn flat" id="ren">Переименовать группу</button><button class="btn flat" id="cp">Новая группа с этими учениками</button><button class="btn dang" id="dg">Удалить группу</button></div>
+      ${g.virtual ? `<label class="hint">Новых учеников добавлять в: <select id="addg">${g.parts().map(x => `<option value="${x.id}" ${x.id === ui.addGroup ? "selected" : ""}>${esc(x.name)}</option>`).join("")}</select></label>`
+      : `<button class="btn flat" id="ren">Переименовать группу</button><button class="btn flat" id="cp">Новая группа с этими учениками</button><button class="btn dang" id="dg">Удалить группу</button>`}</div>
     ${st.map((s, i) => `<div class="item" data-s="${s.id}"><span class="hint" style="width:24px;text-align:right">${i + 1}</span>
-      <div class="grow">${esc(s.name)}${s.note ? `<div class="hint">${esc(s.note)}</div>` : ""}</div>
+      <div class="grow">${esc(s.name)}${grpTag(g, s.id)}${s.note ? `<div class="hint">${esc(s.note)}</div>` : ""}</div>
       <button class="btn flat" data-ren="${s.id}">✎</button><button class="btn flat" data-del="${s.id}">✕</button></div>`).join("")
     || `<div class="empty">Учеников пока нет. Нажмите «＋» и вставьте список класса — по одному ФИО в строке.</div>`}
     <div style="height:80px"></div></div><button class="fab" id="add">＋</button>`;
@@ -1076,10 +1124,13 @@ function renderStudents(g) {
       const id = uid(); g.students[id] = {id, name: line, note: "", ts: now()}; n++; }
     if (n) { changed(); render(); toast("Добавлено учеников: " + n); }
   }, true);
+  if (g.virtual) { ui.addGroup = ui.addGroup && g.parts().some(x => x.id === ui.addGroup) ? ui.addGroup : g.parts()[0].id; main.querySelector("#addg").onchange = e => { ui.addGroup = e.target.value; }; }
+  else {
   main.querySelector("#ren").onclick = () => ask("Название группы", "", g.name, t => { if (t.trim()) { g.name = t.trim(); g.ts = now(); changed(); render(); } });
   main.querySelector("#cp").onclick = () => newGroupDlg(g.id);
   main.querySelector("#dg").onclick = () => confirmDlg("Удалить группу?", `Группа «${g.name}» и весь её журнал будут удалены на всех устройствах.`, () => {
     g.deleted = true; g.ts = now(); ui.group = ""; changed(); render(); });
+  }
   main.querySelectorAll(".item").forEach(e => e.onclick = ev => {
     const id = e.dataset.s;
     if (ev.target.dataset.ren) ask("ФИО ученика", "", g.students[id].name, t => { if (t.trim()) { Object.assign(g.students[id], {name: t.trim(), ts: now()}); changed(); render(); } });
@@ -1161,8 +1212,8 @@ function resultOf(g, wid, sid) {
 // Вся статистика по одной работе (или по нескольким параллельным группам сразу)
 function workStats(g, w) { return workStatsMulti([{g, w}]); }
 function workStatsMulti(entries) {
-  const tasks = entries[0].w.tasks || [], multi = entries.length > 1;
-  const rows = entries.flatMap(({g, w}) => students(g).map(s => ({s, g, sc: workScore(g, w, s.id), c: resultOf(g, w.id, s.id), wk: w})));
+  const tasks = entries[0].w.tasks || [], multi = entries.length > 1 || !!entries[0].g.virtual;
+  const rows = entries.flatMap(({g, w}) => students(g).map(s => ({s, g: g.virtual ? g.ownerOf(s.id) : g, sc: workScore(g, w, s.id), c: resultOf(g, w.id, s.id), wk: w})));
   const done = rows.filter(r => r.sc);
   const pcts = done.map(r => r.sc.pct).sort((a, b) => a - b), n = pcts.length;
   const avg = n ? pcts.reduce((a, b) => a + b, 0) / n : null;
@@ -1337,7 +1388,7 @@ function renderWorkScores(g, w, box) {
     <th style="cursor:default">Сумма</th><th style="cursor:default">%</th><th style="cursor:default">В итог</th><th style="cursor:default">Оценка</th><th style="cursor:default" title="Дополнительные баллы РК (в баллах этой работы, можно минус). Добавляются к сумме, максимум не меняется, процент может быть больше 100">Бонус</th><th style="cursor:default" title="Выделить зелёным">🟩</th>${ui.showSus ? `<th style="cursor:default;opacity:.6">·</th>` : ""}</tr></thead><tbody>`;
   for (const s of st) {
     const c = resultOf(g, w.id, s.id);
-    html += `<tr data-s="${s.id}"><th class="name${c && c.hl ? " hl" : ""}">${esc(s.name)}</th><td class="c"><input type="checkbox" class="na" data-s="${s.id}" ${c && c.abs ? "checked" : ""}></td>`;
+    html += `<tr data-s="${s.id}"><th class="name${c && c.hl ? " hl" : ""}">${esc(s.name)}${grpTag(g, s.id)}</th><td class="c"><input type="checkbox" class="na" data-s="${s.id}" ${c && c.abs ? "checked" : ""}></td>`;
     for (let i = 0; i < colCount; i++) html += cellHtml(s, i);
     html += calcHtml(s) + `<td class="c"><input class="wb" inputmode="decimal" data-s="${s.id}" value="${c && c.b ? fmt(c.b) : ""}" placeholder="0" style="width:56px;text-align:center"></td><td class="c"><input type="checkbox" class="whl" data-s="${s.id}" ${c && c.hl ? "checked" : ""}></td>${ui.showSus ? `<td class="c"><input type="checkbox" class="wsus" data-s="${s.id}" ${c && c.sus ? "checked" : ""}></td>` : ""}</tr>`;
   }
@@ -1454,7 +1505,7 @@ function pasteDlg(g, w) {
 
 // ----- статистика -----
 function renderWorkStats(g, w, box) {
-  const tasks = w.tasks || [], tot = !tasks.length, linkedN = linkSet(g).length, scopeAll = ui.workScope === "all" && linkedN > 1;
+  const tasks = w.tasks || [], tot = !tasks.length, linkedN = g.virtual ? 1 : linkSet(g).length, scopeAll = ui.workScope === "all" && linkedN > 1;
   const entries = scopeAll ? linkedEntries(g, w) : [{g, w}], a = workStatsMulti(entries);
   const prevEntries = entries.map(e => { const l = workList(e.g); return {g: e.g, w: l[l.indexOf(e.w) - 1]}; }).filter(x => x.w);
   const prev = prevEntries[0]?.w, prevA = prevEntries.length ? workStatsMulti(prevEntries) : null;
@@ -1516,7 +1567,7 @@ function renderWorkStats(g, w, box) {
 }
 function exportWorkCsv(g, w) {
   const q = v => { v = String(v ?? ""); return /[;"\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v; };
-  const scopeAll = ui.workScope === "all" && linkSet(g).length > 1, a = workStatsMulti(scopeAll ? linkedEntries(g, w) : [{g, w}]), tasks = w.tasks || [];
+  const scopeAll = !g.virtual && ui.workScope === "all" && linkSet(g).length > 1, a = workStatsMulti(scopeAll ? linkedEntries(g, w) : [{g, w}]), tasks = w.tasks || [];
   const gc = r => a.multi ? [r.g.name] : [];
   const rows = [[w.name, ruDate(w.date, {day: "2-digit", month: "2-digit", year: "numeric"}), "максимум " + fmt(workMax(w)), "в итог " + fmt(workWeight(w))], [],
     ["Ученик", ...(a.multi ? ["Группа"] : []), ...tasks.map((t, i) => `${taskLab(t, i)}${t.part ? " (" + t.part + ")" : ""} /${fmt(t.max)}`), "Сумма", "Максимум", "%", "Оценка", "Место", "Баллов в итог"]];
@@ -1636,7 +1687,7 @@ function renderSummary(g) {
       ${th("rk", "РК<small>средний %</small>")}${th("bonus", "Доп.<small>баллы</small>")}
       ${s.categories.map(c => c.id === ac ? th("att", "Посещено<small>из прошедших</small>") : th("cat:" + c.id, `${esc(c.name)}${c.cap > 0 ? `<small>до ${fmt(c.cap)}</small>` : ""}`)).join("")}
       ${th("absU", "Пропуски<small>неуваж.</small>")}${th("absE", "Пропуски<small>уваж.</small>")}`;
-    body = rows.map((x, n) => `<tr class="${x.risk ? "risk" : ""}"><td class="hint">${n + 1}</td><td class="n" data-s="${x.s.id}">${x.risk ? `<span title="${esc(x.risk)}">⚠ </span>` : ""}${esc(x.s.name)}${x.r.sus.length >= 2 ? ` <small style="color:var(--sub);opacity:.7" title="Возможное списывание: ${esc(x.r.sus.join(", "))}">⚑${x.r.sus.length}</small>` : ""}</td>
+    body = rows.map((x, n) => `<tr class="${x.risk ? "risk" : ""}"><td class="hint">${n + 1}</td><td class="n" data-s="${x.s.id}">${x.risk ? `<span title="${esc(x.risk)}">⚠ </span>` : ""}${esc(x.s.name)}${grpTag(g, x.s.id)}${x.r.sus.length >= 2 ? ` <small style="color:var(--sub);opacity:.7" title="Возможное списывание: ${esc(x.r.sus.join(", "))}">⚑${x.r.sus.length}</small>` : ""}</td>
       <td><b style="font-size:17px">${fmt(x.r.total)}</b></td><td>${x.r.grade ? `<span class="grade" style="background:${gradeColor(x.r.grade)}">${esc(x.r.grade)}</span>` : ""}</td>
       <td><b>${fmt(x.r.cw)}</b></td><td><input class="num" inputmode="decimal" data-ex="${x.s.id}" value="${x.r.hasExam ? fmt(x.r.exam) : ""}" placeholder="—"></td>
       <td title="${x.r.rk.filter(y => y.sc).map(y => y.w.name + ": " + pctTxt(y.sc.pct)).join(", ")}">${x.r.rkAvg == null ? `<span class="hint">—</span>` : `<b>${pctTxt(x.r.rkAvg)}</b>`}</td>
