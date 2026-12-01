@@ -534,7 +534,7 @@ async function connectFile(create) {
   } catch (e) { return; }
   // Сначала забираем данные из выбранного файла (читать можно всегда)
   if (!create) {
-    try { const f = await h.getFile(); if (f.size > 0) { mergeDb(db, JSON.parse(await f.text())); saveLocal(); } }
+    try { const f = await h.getFile(); if (f.size > 0) { await mergeIncoming(JSON.parse(await f.text())); saveLocal(); } }
     catch (e) { toast("Не удалось прочитать файл: " + e.message); return; }
   }
   // Проверяем, можно ли в него писать. Файлы, открытые через «Открыть» на Android
@@ -579,9 +579,9 @@ async function syncFile(force) {
     const f = await fileHandle.getFile();
     if (f.size > 0 && (force || f.lastModified !== fileMtime)) {
       const other = JSON.parse(await f.text());
-      if (mergeDb(db, other)) { saveLocal(); render(); }
+      if (await mergeIncoming(other)) { saveLocal(); render(); }
     }
-    const out = stableJson(db);
+    const out = await wireText(f.size > 0 ? JSON.parse(await f.text()) : null);
     if (f.size === 0 || out !== await (await fileHandle.getFile()).text()) {
       const w = await fileHandle.createWritable(); await w.write(out); await w.close();
     }
@@ -703,15 +703,15 @@ async function ghSync() {
   ghState.busy = true; renderSync();
   try {
     for (let attempt = 0; ; attempt++) {
-      let sha, remote = null;
+      let sha, remote = null, remoteObj = null;
       const r = await ghFetch();
       if (r.status === 200) {
         const j = await r.json(); sha = j.sha;
         if (j.encoding === "base64" && j.content) remote = b64dec(j.content);
         else { const r2 = await ghFetch({raw: true}); if (!r2.ok) throw await ghError(r2); remote = await r2.text(); }
-        if (remote.trim() && mergeDb(db, JSON.parse(remote))) { saveLocal(); render(); }
+        if (remote.trim()) { remoteObj = JSON.parse(remote); if (await mergeIncoming(JSON.parse(remote))) { saveLocal(); render(); } }
       } else if (r.status !== 404) throw await ghError(r);
-      const out = stableJson(db);
+      const out = await wireText(remoteObj);
       if (remote === out) break;
       const body = {message: "Журнал: " + deviceName() + ", " + new Date().toLocaleString("ru-RU"), content: b64enc(out)};
       if (sha) body.sha = sha;
@@ -740,16 +740,106 @@ function downloadJson() {
   a.download = "journal.json"; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 function importJson(file) {
-  file.text().then(t => { const ch = mergeDb(db, JSON.parse(t)); saveLocal(); render(); toast(ch ? "Данные объединены" : "Новых изменений в файле нет"); syncFile(); })
+  file.text().then(async t => { const ch = await mergeIncoming(JSON.parse(t)); saveLocal(); render(); toast(ch ? "Данные объединены" : "Новых изменений в файле нет"); syncFile(); })
     .catch(e => toast("Не удалось прочитать файл: " + e.message));
 }
 
+
+// ================== Шифрование дохода ==================
+// Цены уроков и пометки «провёл не я» не попадают в файл открытым текстом: в файле они лежат зашифрованными (AES-GCM).
+// На каждом устройстве журнал хранит их как обычно, расшифровывая паролем; пароль знают только вы.
+const ENC_KEY = "tj-enckey", ENC_BLOB = "tj-encblob";
+let encKey = null;
+const encState = {bad: false, blob: null};
+try { encState.blob = JSON.parse(localStorage.getItem(ENC_BLOB)); } catch (e) {}
+const toB64 = u8 => { let t = ""; for (const b of u8) t += String.fromCharCode(b); return btoa(t); };
+const fromB64 = b => Uint8Array.from(atob(b), c => c.charCodeAt(0));
+const encOn = () => !!S().incomeEnc?.on;
+const encLocked = () => encOn() && (!encKey || encState.bad);
+async function encImport(raw) { return crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["encrypt", "decrypt"]); }
+async function encLoadKey() { try { const r = localStorage.getItem(ENC_KEY); if (r) encKey = await encImport(fromB64(r)); } catch (e) {} }
+const encReady = encLoadKey();
+async function encDerive(pass, saltB64) {
+  const base = await crypto.subtle.importKey("raw", new TextEncoder().encode(pass), "PBKDF2", false, ["deriveBits"]);
+  return new Uint8Array(await crypto.subtle.deriveBits({name: "PBKDF2", salt: fromB64(saltB64), iterations: 250000, hash: "SHA-256"}, base, 256));
+}
+async function encBlob(text, key) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = new Uint8Array(await crypto.subtle.encrypt({name: "AES-GCM", iv}, key, new TextEncoder().encode(text)));
+  return {v: 1, iv: toB64(iv), ct: toB64(ct)};
+}
+async function decBlob(blob, key) {
+  return new TextDecoder().decode(await crypto.subtle.decrypt({name: "AES-GCM", iv: fromB64(blob.iv)}, key, fromB64(blob.ct)));
+}
+// вынуть доходные поля из копии данных
+function takeSecret(o) {
+  const sec = {lessonPrice: o.settings.lessonPrice, groupPrices: o.settings.groupPrices || {}, lessons: {}};
+  delete o.settings.lessonPrice; delete o.settings.groupPrices;
+  for (const gid of Object.keys(o.groups || {})) for (const [lid, l] of Object.entries(o.groups[gid].lessons || {})) {
+    if (l.price !== undefined || l.byMe !== undefined) { (sec.lessons[gid] ||= {})[lid] = {price: l.price, byMe: l.byMe}; delete l.price; delete l.byMe; }
+  }
+  return sec;
+}
+function putSecret(o, sec) {
+  if (sec.lessonPrice != null) o.settings.lessonPrice = sec.lessonPrice;
+  o.settings.groupPrices = sec.groupPrices || {};
+  for (const gid of Object.keys(sec.lessons || {})) for (const lid of Object.keys(sec.lessons[gid])) {
+    const l = o.groups?.[gid]?.lessons?.[lid]; if (!l) continue; const v = sec.lessons[gid][lid];
+    if (v.price !== undefined) l.price = v.price; if (v.byMe !== undefined) l.byMe = v.byMe;
+  }
+}
+// пришёл файл: вернуть данные с расшифрованным доходом (если есть пароль)
+async function encIn(obj) {
+  await encReady;
+  if (!obj || !obj.secret) return obj;
+  const blob = obj.secret; delete obj.secret; encState.blob = blob;
+  try { localStorage.setItem(ENC_BLOB, JSON.stringify(blob)); } catch (e) {}
+  if (encKey) { try { putSecret(obj, JSON.parse(await decBlob(blob, encKey))); encState.bad = false; } catch (e) { encState.bad = true; } }
+  return obj;
+}
+// сливаем пришедший файл в базу, не потеряв доходные поля, если пароля на устройстве нет
+async function mergeIncoming(obj) {
+  await encReady;
+  const had = !!obj?.secret;
+  const keep = had && (!encKey) ? takeSecret(JSON.parse(JSON.stringify(db))) : null;
+  obj = await encIn(obj);
+  const ch = mergeDb(db, obj);
+  if (keep || (had && encState.bad)) putSecret(db, keep || takeSecret(JSON.parse(JSON.stringify(db))));
+  return ch;
+}
+// текст для записи в файл
+async function wireText(remoteObj) {
+  await encReady;
+  if (!encOn()) return stableJson(db);
+  const o = JSON.parse(JSON.stringify(db)), sec = takeSecret(o);
+  if (encKey && !encState.bad) {
+    const plain = stableJson(sec); let blob = null;
+    const rb = remoteObj?.secret || encState.blob;
+    if (rb) { try { if (await decBlob(rb, encKey) === plain) blob = rb; } catch (e) {} }
+    o.secret = blob || await encBlob(plain, encKey);
+    encState.blob = o.secret; try { localStorage.setItem(ENC_BLOB, JSON.stringify(o.secret)); } catch (e) {}
+  } else if (remoteObj?.secret || encState.blob) o.secret = remoteObj?.secret || encState.blob;
+  return stableJson(o);
+}
+async function encEnable(pass) {
+  const salt = toB64(crypto.getRandomValues(new Uint8Array(16))), raw = await encDerive(pass, salt);
+  localStorage.setItem(ENC_KEY, toB64(raw)); encKey = await encImport(raw); encState.bad = false;
+  S().incomeEnc = {on: true, salt}; S().ts = now(); changed();
+}
+async function encUnlock(pass) {
+  const raw = await encDerive(pass, S().incomeEnc.salt), key = await encImport(raw);
+  const blob = encState.blob; if (!blob) return "Пока нет зашифрованных данных от других устройств. Сначала дождитесь синхронизации.";
+  let plain; try { plain = await decBlob(blob, key); } catch (e) { return "Неверный пароль"; }
+  localStorage.setItem(ENC_KEY, toB64(raw)); encKey = key; encState.bad = false;
+  putSecret(db, JSON.parse(plain)); saveLocal();   // пока доход был закрыт, править его было нельзя, поэтому берём значения из файла как есть
+  return true;
+}
 
 // ================== PIN на «Доход» ==================
 // Прячет суммы от чужих глаз на экране. Это не шифрование: цены лежат в данных журнала.
 let incomeUnlocked = false;
 const pinSet = () => !!S().incomePin?.hash;
-const moneyHidden = () => pinSet() && !incomeUnlocked;
+const moneyHidden = () => (pinSet() && !incomeUnlocked) || encLocked();
 async function pinHash(pin, salt) {
   const txt = salt + ":" + pin;
   if (crypto.subtle) { const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(txt)); return [...new Uint8Array(d)].map(b => b.toString(16).padStart(2, "0")).join(""); }
@@ -1982,6 +2072,13 @@ function renderSettings() {
   main.innerHTML = `<div class="pad">
     ${incCard}
     ${ghCard}
+    <div class="card"><h3>🔐 Шифрование дохода</h3>
+      ${!encOn() ? `<p class="hint">Цены уроков и пометки «провёл не я» сейчас лежат в файле открытым текстом: их увидит любой, у кого есть доступ к репозиторию. Включите шифрование: в файл они попадут только зашифрованными, а расшифровать их сможете вы по паролю. Пароль нужен не короче 8 символов, его знаете только вы, восстановить его нельзя. На втором устройстве пароль вводится один раз.</p>
+        <div class="row"><input type="password" id="ep1" placeholder="Пароль" autocomplete="new-password" style="width:200px"><input type="password" id="ep2" placeholder="Ещё раз" autocomplete="new-password" style="width:200px"><button class="btn pri" id="encOn">Включить</button></div>`
+      : encLocked() ? `<p><b>Шифрование включено, на этом устройстве доход закрыт.</b> Введите пароль.</p><div class="row"><input type="password" id="ep1" placeholder="Пароль" autocomplete="current-password" style="width:220px"><button class="btn pri" id="encUnl">Открыть</button></div>${encState.bad ? `<p class="hint" style="color:var(--neg)">Сохранённый на устройстве пароль не подходит к данным в файле. Введите актуальный.</p>` : ""}`
+      : `<p>Шифрование включено, пароль запомнен на этом устройстве. Новые цены и пометки в файл попадают только зашифрованными.</p>
+        <div class="row"><button class="btn" id="encForget">Забыть пароль на этом устройстве</button><button class="btn dang" id="encOff">Выключить шифрование</button></div>
+        <p class="hint">Старые версии файла в истории репозитория остаются открытыми. Чтобы убрать и их, историю нужно переписать (скажите мне).</p>`}</div>
     ${ghOn() ? `<div class="card"><h3>Журнал коллеги</h3>
       <p class="hint">Если другой преподаватель ведёт журнал в этом же репозитории, укажите его файл. Журнал читается только для просмотра: в вашем журнале видно, кто был отмечен отсутствующим у коллеги, есть кнопка «Взять посещаемость из журнала коллеги» (она заполняет только пустые клетки, ваши отметки не трогает) и столбец «Пропуски оба журнала» в итогах. Ученики сопоставляются по коду, а если его нет — по ФИО.</p>
       <div class="row"><input type="text" id="peerPath" placeholder="например: physics.json" value="${esc(gh.peer || "")}" style="width:220px"><button class="btn pri" id="peerSave">Сохранить</button></div>
@@ -2046,6 +2143,16 @@ function renderSettings() {
     if (ghState.err || !ghState.last) { const err = ghState.err || "Нет связи с GitHub"; gh = null; ghState.err = ""; renderSettings(); toast(err); return; }
     ghSave(); toast("Подключено. Данные этого устройства объединены с репозиторием."); render();
   };
+  if ($("#encOn")) $("#encOn").onclick = async () => {
+    const a = $("#ep1").value, b2 = $("#ep2").value;
+    if (a.length < 8) return toast("Пароль не короче 8 символов"); if (a !== b2) return toast("Пароли не совпадают");
+    $("#encOn").disabled = true; $("#encOn").textContent = "Включаю…";
+    await encEnable(a); toast("Шифрование включено. На втором устройстве введите этот же пароль."); render();
+  };
+  if ($("#encUnl")) $("#encUnl").onclick = async () => { const r = await encUnlock($("#ep1").value); if (r === true) { toast("Доход открыт"); render(); } else toast(r); };
+  if ($("#encForget")) $("#encForget").onclick = () => { try { localStorage.removeItem(ENC_KEY); } catch (e) {} encKey = null; render(); };
+  if ($("#encOff")) $("#encOff").onclick = () => confirmDlg("Выключить шифрование?", "Цены и пометки снова будут лежать в файле открытым текстом.", () => {
+    S().incomeEnc = {on: false}; S().ts = now(); try { localStorage.removeItem(ENC_KEY); } catch (e) {} encKey = null; changed(); render(); });
   if ($("#peerSave")) $("#peerSave").onclick = async () => {
     const v = $("#peerPath").value.trim(); if (v === (gh.peer || "")) return;
     if (v) gh.peer = v; else gh.peer = undefined; ghSave(); peer.txt = ""; peer.err = "";
