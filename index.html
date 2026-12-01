@@ -68,6 +68,7 @@ table.grid{border-collapse:separate;border-spacing:0}
 .grid tr:nth-child(even) td{background:var(--alt)}
 .grid tr:nth-child(even) .name{background:var(--alt)}
 .grid td.c{height:44px;min-width:62px;max-width:80px;text-align:center;font-weight:700;font-size:13px;cursor:pointer;padding:1px 2px;user-select:none}
+.grid td.c .ph{font-weight:500;font-size:11px;opacity:.55;color:var(--neg)}
 .grid td.c.abs{background:var(--abs)!important;color:var(--neg)}
 .grid td.c.exc{background:var(--exc)!important}
 .grid td.c.today{background:var(--today)}
@@ -444,6 +445,14 @@ function toggleMark(g, lid, sid, typeId) {
   setCell(g, lid, sid, next);
 }
 
+// Пропуски по дням в обоих журналах (при расхождении у каждого остаётся своё; в общем счёте день считается один раз)
+function peerSummary(g, sid) {
+  if (!peer.db) return null; const pm = peerAtt(g, sid) || new Map();
+  const own = new Map();
+  for (const l of lessons(g)) { const a = cellAbsence(cellMarks(g, l.id, sid)); if (a) own.set(l.date, Math.max(own.get(l.date) || 0, a)); }
+  const ps = [...pm].filter(([, v]) => v > 0), union = new Set([...own.keys(), ...ps.map(x => x[0])]);
+  return {own: own.size, peer: ps.length, all: union.size, peerOnly: ps.filter(([d]) => !own.has(d)).length};
+}
 function summary(g, sid) {
   const s = S(), today = todayIso(), raw = {};
   let absU = 0, absE = 0, past = 0, attended = 0;
@@ -643,6 +652,49 @@ async function ghError(r) {
     "GitHub ответил ошибкой " + r.status + (msg ? ": " + msg : ""));
   e.status = r.status; return e;
 }
+// ---- Журнал коллеги: файл в том же репозитории, читается только для чтения. Свои данные он никогда не меняет. ----
+const peer = {db: null, ix: null, txt: "", at: null, err: ""};
+try { const c = JSON.parse(localStorage.getItem("tj-peer")); if (c && c.format === "teacher-journal") { peer.db = c; peer.ix = null; } } catch (e) {}
+function peerIndex() {
+  if (!peer.db) return null; if (peer.ix) return peer.ix;
+  const types = peer.db.settings?.markTypes || [], tOf = id => types.find(t => t.id === id);
+  const ix = {};   // ключ ученика → Map(дата → 2 неуваж. / 1 уваж. / 0 присутствовал)
+  for (const g of Object.values(peer.db.groups || {})) {
+    if (g.deleted) continue;
+    const lsn = Object.values(g.lessons || {}).filter(l => !l.deleted);
+    for (const st of Object.values(g.students || {})) {
+      if (st.deleted) continue;
+      const mp = new Map();
+      for (const l of lsn) {
+        const m = (g.marks?.[l.id]?.[st.id]?.m) || []; let lvl = null;
+        for (const x of m) { const t = tOf(x.t); if (!t) continue; if (t.absence) lvl = Math.max(lvl ?? 0, t.excused ? 1 : 2); else if (t.presence && lvl == null) lvl = 0; }
+        if (lvl != null) mp.set(l.date, Math.max(mp.get(l.date) ?? 0, lvl));
+      }
+      for (const k of ["id:" + st.id, "n:" + normName(st.name)]) { const o = ix[k]; if (!o) ix[k] = mp; else for (const [d, v] of mp) o.set(d, Math.max(o.get(d) ?? 0, v)); }
+    }
+  }
+  return peer.ix = ix;
+}
+// посещаемость ученика у коллеги по датам
+function peerAtt(g, sid) {
+  const ix = peerIndex(); if (!ix) return null;
+  const st = g.students[sid]; return ix["id:" + sid] || (st && ix["n:" + normName(st.name)]) || null;
+}
+async function ghPeerSync() {
+  if (!ghOn() || !gh.peer) { if (peer.db) { peer.db = null; peer.ix = null; peer.txt = ""; } return; }
+  try {
+    const path = gh.peer.split("/").map(encodeURIComponent).join("/");
+    const r = await fetch(`https://api.github.com/repos/${gh.repo}/contents/${path}`, {cache: "no-store", headers: {Authorization: "Bearer " + gh.token, Accept: "application/vnd.github.raw+json", "X-GitHub-Api-Version": "2022-11-28"}});
+    if (r.status === 404) { peer.err = "Файл «" + gh.peer + "» не найден в репозитории"; peer.db = null; peer.ix = null; return; }
+    if (!r.ok) { peer.err = "Не удалось прочитать файл коллеги (ошибка " + r.status + ")"; return; }
+    const txt = await r.text(); peer.at = new Date(); peer.err = "";
+    if (txt === peer.txt) return;
+    const d = JSON.parse(txt); if (d.format !== "teacher-journal") { peer.err = "Это не файл журнала"; return; }
+    peer.txt = txt; peer.db = d; peer.ix = null;
+    try { localStorage.setItem("tj-peer", txt); } catch (e) {}
+    if (["journal", "summary", "settings", "students"].includes(ui.tab) && !document.querySelector(".modal")) render();
+  } catch (e) { if (!(e instanceof TypeError)) peer.err = e.message; }
+}
 const deviceName = () => /Android|iPhone|Mobile/i.test(navigator.userAgent) ? "телефон" : "компьютер";
 // Забрать файл из репозитория → объединить → записать обратно, если что-то поменялось
 async function ghSync() {
@@ -670,6 +722,7 @@ async function ghSync() {
       throw await ghError(p);
     }
     ghState.last = new Date(); ghState.err = ""; ghState.offline = false;
+    ghPeerSync();
   } catch (e) {
     if (e instanceof TypeError || !navigator.onLine) ghState.offline = true;   // нет интернета: данные остаются на устройстве
     else { if (e.message !== ghState.err) toast(e.message); ghState.err = e.message; }
@@ -877,7 +930,9 @@ function cellHtml(g, l, s, today) {
   const m = cellMarks(g, l.id, s.id), a = cellAbsence(m), p = cellPoints(m);
   const onlyPres = m.length === 1 && typeOf(m[0].t)?.presence;
   const cls = ["c", a === 2 ? "abs" : a === 1 ? "exc" : "", l.date === today ? "today" : "", onlyPres ? "pres" : a ? "" : ptsCls(p)].join(" ");
-  return `<td class="${cls}" data-l="${l.id}" data-s="${s.id}">${esc(cellText(m))}</td>`;
+  let hint = "";
+  if (!cellHasAtt(m)) { const pa = peerAtt(g, s.id)?.get(l.date); if (pa === 1 || pa === 2) hint = `<span class="ph" title="В журнале коллеги: ${pa === 2 ? "Н" : "УП"}">${pa === 2 ? "н" : "уп"}?</span>`; }
+  return `<td class="${cls}" data-l="${l.id}" data-s="${s.id}">${esc(cellText(m))}${hint}</td>`;
 }
 function refreshCell(g, td) {
   const l = g.lessons[td.dataset.l], s = g.students[td.dataset.s];
@@ -940,6 +995,8 @@ function lessonMenu(g, lid) {
   modal(`<div class="hd"><div class="t"><b>${ruDate(l.date, {day: "numeric", month: "long", weekday: "short"})}</b><span class="hint">${esc(l.topic)}</span></div></div>
     <div class="bd"><button class="btn" id="ed" style="width:100%">Изменить урок (тема, дата, оплата)</button>
     <label style="margin-top:10px;color:var(--text);font-size:15px"><input type="checkbox" id="me" ${byMe(l) ? "checked" : ""}> Провёл я${moneyHidden() ? "" : " — " + rub(lessonPrice(g, l))}</label>
+    ${peer.db ? (() => { const n = st.filter(x => !cellHasAtt(cellMarks(g, lid, x.id)) && peerAtt(g, x.id)?.has(l.date)).length;
+      return `<button class="btn" id="fromPeer" style="width:100%;margin-top:10px" ${n ? "" : "disabled"}>Взять посещаемость из журнала коллеги (${n})</button><div class="hint">Только там, где у вас ещё нет отметки о посещении. Ваши отметки не меняются.</div>`; })() : ""}
     ${pres ? `<button class="btn pri" id="allPres" style="width:100%;margin-top:10px" ${noAtt ? "" : "disabled"}>✓ Все остальные присутствовали (${noAtt})</button>
       <div class="hint">Поставит «${esc(pres.short)}» всем, у кого ещё нет отметки о посещении. Сначала отметьте Н и УП, потом нажмите эту кнопку.</div>` : ""}
     <div class="cat">Посещаемость — всем без отметки о посещении (${noAtt}):</div>${att.map(btn).join("")}
@@ -964,6 +1021,15 @@ function lessonMenu(g, lid) {
       done(n);
     };
     if (pres) m.querySelector("#allPres").onclick = () => bulk(pres.id);
+    if (m.querySelector("#fromPeer")) m.querySelector("#fromPeer").onclick = () => {
+      const tU = att.find(t => t.absence && !t.excused), tE = att.find(t => t.absence && t.excused); let n = 0;
+      batch("посещаемость из журнала коллеги", () => { for (const x of st) {
+        if (cellHasAtt(cellMarks(g, lid, x.id))) continue;
+        const v = peerAtt(g, x.id)?.get(l.date); const t = v === 2 ? tU : v === 1 ? tE : v === 0 ? pres : null;
+        if (t) { toggleMark(g, lid, x.id, t.id); n++; }
+      } });
+      done(n);
+    };
     m.querySelectorAll(".mk[data-k]").forEach(b => b.onclick = () => bulk(b.dataset.k));
     m.querySelectorAll(".mk[data-n]").forEach(b => b.onclick = () => { close(); numListDlg(g, lid, b.dataset.n); });
     m.querySelector("#rm").onclick = () => {
@@ -1154,6 +1220,7 @@ function studentCard(g, sid) {
     <div class="row" style="margin-top:8px"><b class="grow">Итоговая контрольная</b><input class="num" inputmode="decimal" id="ex" value="${r.hasExam ? fmt(r.exam) : ""}" placeholder="—"> / ${fmt(st.examMax)}</div>
     ${r.rk.length ? `<div class="cat">Контрольные (РК)</div>${r.rk.map(y => `<div class="row" style="margin:4px 0"><span class="grow">${esc(y.w.name)} <span class="hint">${ruDate(y.w.date, {day: "numeric", month: "short"})}</span></span>
       ${y.sc ? `<span class="hint">${fmt(y.sc.sum)} из ${fmt(y.sc.max)}</span><b>${pctTxt(y.sc.pct)}</b><span class="grade" style="background:${gradeColor(gradeOfPct(y.sc.pct))};min-width:0;padding:1px 7px">${esc(gradeOfPct(y.sc.pct))}</span><b style="width:44px;text-align:right">${fmt(r1(y.sc.pts))}</b>` : `<span class="hint">нет результата</span>`}</div>`).join("")}` : ""}
+    ${(() => { const pa = peerSummary(g, sid); return pa && pa.peer ? `<div class="hint" style="margin-top:8px">Пропуски в журнале коллеги: ${pa.peer} дн., из них не отмечены у вас: ${pa.peerOnly}</div>` : ""; })()}
     ${r.sus.length >= 2 ? `<div class="hint" style="margin-top:8px">⚑ Подозрение на списывание отмечено в работах: ${esc(r.sus.join(", "))}</div>` : ""}
     <div class="hint" style="margin-top:8px">Пропуски: по неуважительной — ${r.absU}, по уважительной — ${r.absE} (прошло уроков: ${r.past})</div>
     <label>Заметка</label><textarea id="nt" rows="2" style="width:100%">${esc(s.note)}</textarea>
@@ -1629,7 +1696,7 @@ function studentSheetDlg(kind, g, w) {
 const attCat = () => (S().markTypes.find(t => t.presence) || S().markTypes.find(t => t.absence) || {}).category || "attendance";
 function renderSummary(g) {
   const s = S(), ac = attCat(), sort = ui.sumSort, det = ui.sumDetail;
-  const all = students(g).map((x, i) => ({s: x, i, r: summary(g, x.id)}));
+  const all = students(g).map((x, i) => ({s: x, i, r: summary(g, x.id), pa: peerSummary(g, x.id)}));
   const avgN = all.length ? all.reduce((a, x) => a + x.r.total, 0) / all.length : 0;
   const avg = all.length ? fmt(Math.round(avgN * 10) / 10) : "—";
   const dist = [...s.gradeScale].sort((a, b) => b.min - a.min).map(gr => `«${esc(gr.grade)}» — ${all.filter(x => x.r.grade === gr.grade).length}`).join(", ");
@@ -1666,6 +1733,7 @@ function renderSummary(g) {
     if (k === "att") return x.r.past ? x.r.attended / x.r.past : 1;
     if (k === "absU") return x.r.absU;
     if (k === "absE") return x.r.absE;
+    if (k === "absAll") return x.pa ? x.pa.all : 0;
     if (k === "risk") return x.risk ? 1 : 0;
     if (k.startsWith("cat:")) return (x.r.cats.find(c => c.id === k.slice(4)) || {}).value || 0;
     if (k.startsWith("l:")) { const m = cellDet(x.s.id, k.slice(2)); return m.length ? cellPoints(m) : -1e9; }
@@ -1686,14 +1754,14 @@ function renderSummary(g) {
       ${th("cw", `Текущие<small>из ${fmt(s.courseworkMax)}</small>`)}${th("exam", `Итоговая<small>из ${fmt(s.examMax)}</small>`)}
       ${th("rk", "РК<small>средний %</small>")}${th("bonus", "Доп.<small>баллы</small>")}
       ${s.categories.map(c => c.id === ac ? th("att", "Посещено<small>из прошедших</small>") : th("cat:" + c.id, `${esc(c.name)}${c.cap > 0 ? `<small>до ${fmt(c.cap)}</small>` : ""}`)).join("")}
-      ${th("absU", "Пропуски<small>неуваж.</small>")}${th("absE", "Пропуски<small>уваж.</small>")}`;
+      ${th("absU", "Пропуски<small>неуваж.</small>")}${th("absE", "Пропуски<small>уваж.</small>")}${peer.db ? th("absAll", "Пропуски<small>оба журнала</small>") : ""}`;
     body = rows.map((x, n) => `<tr class="${x.risk ? "risk" : ""}"><td class="hint">${n + 1}</td><td class="n" data-s="${x.s.id}">${x.risk ? `<span title="${esc(x.risk)}">⚠ </span>` : ""}${esc(x.s.name)}${grpTag(g, x.s.id)}${x.r.sus.length >= 2 ? ` <small style="color:var(--sub);opacity:.7" title="Возможное списывание: ${esc(x.r.sus.join(", "))}">⚑${x.r.sus.length}</small>` : ""}</td>
       <td><b style="font-size:17px">${fmt(x.r.total)}</b></td><td>${x.r.grade ? `<span class="grade" style="background:${gradeColor(x.r.grade)}">${esc(x.r.grade)}</span>` : ""}</td>
       <td><b>${fmt(x.r.cw)}</b></td><td><input class="num" inputmode="decimal" data-ex="${x.s.id}" value="${x.r.hasExam ? fmt(x.r.exam) : ""}" placeholder="—"></td>
       <td title="${x.r.rk.filter(y => y.sc).map(y => y.w.name + ": " + pctTxt(y.sc.pct)).join(", ")}">${x.r.rkAvg == null ? `<span class="hint">—</span>` : `<b>${pctTxt(x.r.rkAvg)}</b>`}</td>
       <td class="${ptsCls(x.r.bonus)}">${x.r.bonus ? (x.r.bonus > 0 ? "+" : "") + fmt(x.r.bonus) : ""}</td>
       ${x.r.cats.map(c => catCell(x, c)).join("")}
-      <td class="neg">${x.r.absU || ""}</td><td style="color:#B28704">${x.r.absE || ""}</td></tr>`).join("");
+      <td class="neg">${x.r.absU || ""}</td><td style="color:#B28704">${x.r.absE || ""}</td>${peer.db ? `<td title="Ваши: ${x.pa.own}, у коллеги: ${x.pa.peer}${x.pa.peerOnly ? ", только у коллеги: " + x.pa.peerOnly : ""}">${x.pa.all ? `<b>${x.pa.all}</b>` : ""}${x.pa.peerOnly ? ` <small class="hint">+${x.pa.peerOnly}</small>` : ""}</td>` : ""}</tr>`).join("");
   } else {
     head = `${th("name", "Ученик", "n")}${dcols.map(d => th("l:" + d.l.id, `${esc(d.lab)}<small>${ruDate(d.l.date, {day: "2-digit", month: "2-digit"})}</small>`)).join("")}
       ${wcols.map(w => th("w:" + w.id, `${esc(w.name)}<small>${ruDate(w.date, {day: "2-digit", month: "2-digit"})} · ${fmt(workWeight(w))} б.</small>`)).join("")}
@@ -1899,6 +1967,7 @@ function renderSettings() {
       <div class="row"><button class="btn pri" id="ghNow">Синхронизировать сейчас</button><button class="btn" id="ghKey">Заменить ключ</button><button class="btn dang" id="ghOff">Отключить</button></div>`
     : `<p>Журнал будет сам хранить данные в вашем приватном репозитории на GitHub и синхронизироваться между телефоном и компьютером.</p>
       <label>Репозиторий для данных</label><input type="text" id="ghRepo" value="${esc(gh?.repo || "Vladimir72772/teacher-journal-data")}" style="width:100%">
+      <label>Файл в репозитории (у каждого преподавателя свой)</label><input type="text" id="ghPath" value="${esc(gh?.path || "journal.json")}" style="width:100%">
       <label>Ключ доступа (fine-grained token)</label><input type="password" id="ghTok" autocomplete="off" placeholder="github_pat_…" style="width:100%">
       <div class="row" style="margin-top:10px"><button class="btn pri" id="ghOn">Подключить</button></div>
       <details style="margin-top:10px"><summary class="hint" style="cursor:pointer">Как получить ключ доступа</summary><ol class="hint">
@@ -1913,6 +1982,10 @@ function renderSettings() {
   main.innerHTML = `<div class="pad">
     ${incCard}
     ${ghCard}
+    ${ghOn() ? `<div class="card"><h3>Журнал коллеги</h3>
+      <p class="hint">Если другой преподаватель ведёт журнал в этом же репозитории, укажите его файл. Журнал читается только для просмотра: в вашем журнале видно, кто был отмечен отсутствующим у коллеги, есть кнопка «Взять посещаемость из журнала коллеги» (она заполняет только пустые клетки, ваши отметки не трогает) и столбец «Пропуски оба журнала» в итогах. Ученики сопоставляются по коду, а если его нет — по ФИО.</p>
+      <div class="row"><input type="text" id="peerPath" placeholder="например: physics.json" value="${esc(gh.peer || "")}" style="width:220px"><button class="btn pri" id="peerSave">Сохранить</button></div>
+      ${gh.peer ? `<p class="hint">${peer.err ? `<b style="color:var(--neg)">${esc(peer.err)}</b>` : peer.db ? `Подключено: ${esc(gh.peer)}${peer.at ? ", обновлено " + peer.at.toLocaleTimeString("ru-RU") : ""}` : "Загружаю…"}</p>` : ""}</div>` : ""}
     <div class="card"><h3>Оформление</h3><div class="seg" id="theme">${[["", "Как в системе"], ["light", "Светлая"], ["dark", "Тёмная"]].map(([v, n]) => `<button data-th="${v}" class="${th === v ? "on" : ""}">${n}</button>`).join("")}</div></div>
     ${groups().length > 1 ? `<div class="card"><h3>Параллельные группы</h3>
       <p class="hint">Если вы ведёте несколько групп по одной программе: отметьте их здесь. Уроки (даты, темы, заметки) и контрольные (РК, задания, вес) станут общими: добавили или изменили в одной — появится в другой. Ученики и баллы у каждой группы свои. В статистике РК появится режим «вместе».</p>
@@ -1967,11 +2040,17 @@ function renderSettings() {
     const repo = $("#ghRepo").value.trim().replace(/^https?:\/\/github\.com\//, "").replace(/\.git$|\/$/g, ""), token = $("#ghTok").value.trim();
     if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) return toast("Репозиторий пишется как владелец/название, например Vladimir72772/teacher-journal-data");
     if (!token) return toast("Вставьте ключ доступа");
-    gh = {repo, path: "journal.json", token}; ghState.err = ""; ghState.last = null;
+    gh = {repo, path: ($("#ghPath").value.trim() || "journal.json"), token}; ghState.err = ""; ghState.last = null;
     $("#ghOn").disabled = true; $("#ghOn").textContent = "Проверяю…";
     await ghSync();
     if (ghState.err || !ghState.last) { const err = ghState.err || "Нет связи с GitHub"; gh = null; ghState.err = ""; renderSettings(); toast(err); return; }
     ghSave(); toast("Подключено. Данные этого устройства объединены с репозиторием."); render();
+  };
+  if ($("#peerSave")) $("#peerSave").onclick = async () => {
+    const v = $("#peerPath").value.trim(); if (v === (gh.peer || "")) return;
+    if (v) gh.peer = v; else gh.peer = undefined; ghSave(); peer.txt = ""; peer.err = "";
+    if (!v) { peer.db = null; peer.ix = null; try { localStorage.removeItem("tj-peer"); } catch (e) {} }
+    await ghPeerSync(); renderSettings();
   };
   if ($("#ghNow")) $("#ghNow").onclick = async () => { ghState.err = ""; await ghSync(); renderSettings(); };
   if ($("#ghKey")) $("#ghKey").onclick = () => pinDlg("Новый ключ доступа", "Вставьте новый ключ (github_pat_…)", async v => {
