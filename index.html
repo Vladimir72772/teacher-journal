@@ -960,7 +960,7 @@ function render() {
     main.querySelector("#ng").onclick = () => newGroupDlg();
     return;
   }
-  ({journal: renderJournal, lessons: renderLessons, students: renderStudents, works: renderWorks, summary: renderSummary, plan: renderPlan, income: renderIncome, settings: renderSettings})[ui.tab](g);
+  ({journal: renderJournal, lessons: renderLessons, students: renderStudents, works: renderWorks, anomaly: renderAnomaly, summary: renderSummary, plan: renderPlan, income: renderIncome, settings: renderSettings})[ui.tab](g);
 }
 document.querySelectorAll("#tabs button").forEach(b => b.onclick = () => {
   if (b.dataset.tab === "works" && ui.tab === "works") ui.work = null;
@@ -1782,6 +1782,154 @@ function studentSheetDlg(kind, g, w) {
   });
 }
 
+// ---------- Отслеживание списывания: рейтинг доверия и аномалии ----------
+// Все выводы — подсказки для учителя, а не доказательства. Расчёт опирается только на данные журнала.
+const ANOM = {
+  1: {t: "Мягко (только явное)", res: 2.0, jump: 2.0, pair: 3.5, gut: 4},
+  2: {t: "Обычно", res: 1.5, jump: 1.5, pair: 3.0, gut: 3},
+  3: {t: "Строго (больше подсказок)", res: 1.0, jump: 1.2, pair: 2.5, gut: 2},
+};
+const meanSd = a => { const n = a.length, m = n ? a.reduce((x, y) => x + y, 0) / n : 0; return {n, m, sd: n > 1 ? Math.sqrt(a.reduce((x, y) => x + (y - m) ** 2, 0) / (n - 1)) : 0}; };
+const midPct = (arr, v) => arr.length ? (arr.filter(x => x < v).length + arr.filter(x => x === v).length / 2) / arr.length * 100 : null;
+function anomalyAnalysis(g, lvl) {
+  const L = ANOM[lvl] || ANOM[2], st = students(g), ls = lessons(g), ws = workList(g);
+  const cw = new Set(S().markTypes.filter(t => t.category === "classwork").map(t => t.id));
+  const recorded = ls.filter(l => st.some(x => cellHasAtt(cellMarks(g, l.id, x.id))));
+  const activity = (sid, date) => {
+    let pts = 0, n = 0;
+    for (const l of recorded) {
+      if (l.date >= date) break;
+      const m = cellMarks(g, l.id, sid); if (cellAbsence(m)) continue; n++;
+      for (const x of m) { const t = typeOf(x.t); if (t && cw.has(t.id)) pts += t.numeric ? (x.v || 0) : t.points; }
+    }
+    return n >= 3 ? {a: pts / n, n} : null;
+  };
+  const sig = [], pairs = [], zOf = {}, pred = {}, actPct = {};
+  const W = {};   // итоговый вес подозрения по ученику
+  for (const w of ws) {
+    const rows = st.map(x => ({s: x, sc: workScore(g, w, x.id), c: resultOf(g, w.id, x.id)})).filter(r => r.sc);
+    if (rows.length < 8) continue;
+    const P = meanSd(rows.map(r => r.sc.pct)); if (!(P.sd > 0)) continue;
+    for (const r of rows) { r.z = (r.sc.pct - P.m) / P.sd; r.act = activity(r.s.id, w.date); (zOf[r.s.id] ||= []).push({w, z: r.z, pct: r.sc.pct}); }
+    const wa = rows.filter(r => r.act);
+    if (wa.length >= 8) {
+      const A = wa.map(r => r.act.a), Am = meanSd(A), pm = meanSd(wa.map(r => r.sc.pct));
+      let b = 0, a0 = pm.m;
+      if (Am.sd > 0) { b = Math.max(0, wa.reduce((q, r) => q + (r.act.a - Am.m) * (r.sc.pct - pm.m), 0) / (wa.length - 1) / (Am.sd ** 2)); a0 = pm.m - b * Am.m; }
+      const res = wa.map(r => r.sc.pct - (a0 + b * r.act.a)), Rs = meanSd(res);
+      wa.forEach((r, i) => { r.pred = a0 + b * r.act.a; r.zres = Rs.sd > 0 ? res[i] / Rs.sd : 0; r.apc = midPct(A, r.act.a); (pred[r.s.id] ||= {})[w.id] = r.pred; (actPct[r.s.id] ||= []).push(r.apc); });
+      for (const r of wa) {
+        if ((r.zres >= L.res && r.z >= 0.5 && r.apc <= 40) || (r.apc <= 25 && r.z >= L.res))
+          sig.push({kind: "act", sid: r.s.id, w, score: Math.max(r.zres, r.z), pct: r.sc.pct, pred: r.pred, avg: P.m, a: r.act.a, apc: r.apc});
+      }
+    }
+    // по заданиям
+    const tasks = w.tasks || [];
+    if (tasks.length >= 6) {
+      const tr = rows.filter(r => r.c && r.c.p);
+      const clampT = (v, t) => Math.min(Math.max(v, 0), t.max);
+      const pt = tasks.map((t, i) => { const v = tr.map(r => r.c.p[i]).filter(x => x != null); return v.length >= 8 ? v.reduce((q, x) => q + clampT(x, t), 0) / (v.length * t.max) * 100 : null; });
+      const lab = i => taskLab(tasks[i], i);
+      for (const r of tr) {
+        const solved = [], failed = [];
+        tasks.forEach((t, i) => { const v = r.c.p[i]; if (v == null || pt[i] == null) return; if (clampT(v, t) >= 0.75 * t.max && pt[i] <= 35) solved.push(i); if (clampT(v, t) <= 0.25 * t.max && pt[i] >= 70) failed.push(i); });
+        const errs = solved.length * failed.length;
+        if (solved.length && errs >= L.gut) sig.push({kind: "gut", sid: r.s.id, w, score: 1 + errs / L.gut, text: `решено «${lab(solved[0])}» (его решили ${Math.round(pt[solved[0]])}% класса), но не решено «${lab(failed[0])}» (его решили ${Math.round(pt[failed[0]])}%)`, apc: r.apc});
+        // задание, которое не решил почти никто, но этот ученик решил полностью
+        for (const i of solved) {
+          const full = tr.filter(q => q.c.p[i] != null && clampT(q.c.p[i], tasks[i]) >= tasks[i].max).length;
+          if (pt[i] <= 15 && full <= 2) sig.push({kind: "lone", sid: r.s.id, w, score: 2.5 - full * 0.5, text: `«${lab(i)}» решили ${Math.round(pt[i])}% класса, полностью — ${full === 1 ? "только он(а)" : "двое"}`});
+        }
+      }
+      // похожие работы
+      const fr = tasks.map((t, i) => { const m = new Map(); let n = 0; for (const r of tr) { const v = r.c.p[i]; if (v == null) continue; const k = clampT(v, t); m.set(k, (m.get(k) || 0) + 1); n++; } return {m, n}; });
+      const cand = [];
+      for (let i = 0; i < tr.length; i++) for (let j = i + 1; j < tr.length; j++) {
+        let S0 = 0, match = 0, rare = 0, both = 0, allZero = true;
+        tasks.forEach((t, k) => {
+          const a = tr[i].c.p[k], b = tr[j].c.p[k]; if (a == null || b == null) return; both++;
+          const va = clampT(a, t), vb = clampT(b, t); if (va !== vb) return;
+          match++; if (va > 0) allZero = false;
+          const f = ((fr[k].m.get(va) || 0) + 1) / (fr[k].n + 2); S0 += -Math.log(f); if (f <= 0.15) rare++;
+        });
+        if (both >= 5) cand.push({a: tr[i], b: tr[j], S0, match, both, rare, allZero});
+      }
+      const Ps = meanSd(cand.map(q => q.S0));
+      if (Ps.sd > 0) for (const q of cand) {
+        const z = (q.S0 - Ps.m) / Ps.sd;
+        if (z >= L.pair && q.match >= 4 && q.rare >= 2 && q.match / q.both >= 0.7 && !q.allZero)
+          pairs.push({w, a: q.a.s, b: q.b.s, z, match: q.match, both: q.both, rare: q.rare});
+      }
+    }
+  }
+  // скачки между РК: относительно класса (z), чтобы сложность работы не мешала
+  for (const sid in zOf) {
+    const seq = zOf[sid].sort((x, y) => x.w.date < y.w.date ? -1 : 1);
+    for (let i = 1; i < seq.length; i++) {
+      const prev = seq.slice(0, i), dz = seq[i].z - seq[i - 1].z, dm = seq[i].z - prev.reduce((q, x) => q + x.z, 0) / prev.length;
+      if (Math.max(dz, prev.length >= 2 ? dm : -9) >= L.jump)
+        sig.push({kind: "jump", sid, w: seq[i].w, score: Math.max(dz, dm), from: seq[i - 1], cur: seq[i]});
+      else if (dz <= -L.jump) sig.push({kind: "drop", sid, w: seq[i].w, score: 0, from: seq[i - 1], cur: seq[i]});
+    }
+  }
+  // рейтинг доверия: работа у доски повышает, аномалии и ручные пометки понижают
+  const trust = {};
+  const last = ws.length ? ws[ws.length - 1] : null, endDate = "9999-12-31";
+  for (const x of st) {
+    const act = activity(x.id, endDate), ap = actPct[x.id] || [];
+    const all = st.map(y => activity(y.id, endDate)).filter(Boolean).map(y => y.a);
+    const apc = act && all.length >= 8 ? midPct(all, act.a) : null;
+    const mine = sig.filter(q => q.sid === x.id), mult = apc == null ? 1 : apc <= 33 ? 1.5 : apc >= 70 ? 0.6 : 1;
+    const flagged = ws.filter(w => resultOf(g, w.id, x.id)?.sus).length;
+    const pairHit = pairs.filter(q => q.a.id === x.id || q.b.id === x.id);
+    let pen = 0;
+    for (const q of mine) if (q.kind !== "drop") pen += Math.min(q.score, 4) * mult * (q.kind === "act" ? 4 : q.kind === "jump" ? 3 : 3);
+    pen += pairHit.length * 8 + flagged * 12;
+    const base = apc == null ? 50 : 50 + (apc - 50) * 0.5;
+    trust[x.id] = {value: Math.max(0, Math.min(100, Math.round(base - pen))), apc, act, pen: Math.round(pen), flagged, signals: mine.filter(q => q.kind !== "drop").length, pairs: pairHit.length};
+  }
+  return {sig, pairs, trust, pred, st, ws};
+}
+const ANOM_KIND = {act: "Мало работает на уроках, а РК выше ожидаемого", gut: "Странный набор решённых заданий", lone: "Решено задание, которое не решил почти никто", jump: "Резкий скачок вверх между РК"};
+function anomalyText(q, nameOf) {
+  if (q.kind === "act") return `На уроках работает мало (${fmt(r1(q.a))} б. за урок, больше — у ${Math.round(100 - q.apc)}% класса), а РК выполнено на ${Math.round(q.pct)}% при среднем ${Math.round(q.avg)}%; по работе на уроках ожидалось около ${Math.round(q.pred)}%.`;
+  if (q.kind === "jump") return `${q.w.name}: ${Math.round(q.cur.pct)}%, в «${q.from.w.name}» было ${Math.round(q.from.pct)}%. Относительно класса результат вырос на ${fmt(r1(q.score))} σ.`;
+  return `${q.text}.`;
+}
+function renderAnomaly(g) {
+  const lvl = +ui.anomLvl || 2, A = anomalyAnalysis(g, lvl), nm = id => g.students[id]?.name || "?";
+  const risky = A.sig.filter(q => q.kind !== "drop");
+  const by = {}; for (const q of risky) (by[q.sid] ||= []).push(q);
+  const order = Object.keys(by).sort((a, b) => A.trust[a].value - A.trust[b].value);
+  const tBar = v => `<div class="bar2"><i class="${v < 40 ? "w-zero" : v < 65 ? "" : "g5"}" style="width:${v}%;${v < 40 ? "background:var(--neg)" : ""}"></i></div>`;
+  const lbl = v => v >= 65 ? ["высокий", "pos"] : v >= 40 ? ["обычный", ""] : ["низкий", "neg"];
+  const trows = A.st.map(x => ({x, t: A.trust[x.id]})).sort((a, b) => a.t.value - b.t.value);
+  main.innerHTML = `<div class="pad">
+    <div class="row" style="margin-bottom:8px"><button class="btn flat" id="back">← Настройки</button><b style="font-size:17px">Отслеживание списывания</b>
+      <span class="seg" id="lv" style="margin-left:auto">${[1, 2, 3].map(k => `<button data-l="${k}" class="${k === lvl ? "on" : ""}">${ANOM[k].t}</button>`).join("")}</span></div>
+    <div class="card"><div class="hint">Подсказки для внимания учителя, а не доказательства. Правила: работа у доски и за партой поднимает рейтинг доверия, отсутствие работы понижает; хороший результат РК у того, кто почти не работает на уроках, резкий скачок вверх, решённое «невозможное» задание при нерешённых простых и очень похожие работы повышают подозрение. Подозрения за работу у доски весят меньше. Ваши скрытые пометки (колонка ⋯ в таблице РК) тоже учитываются. Эти данные видны только вам.</div></div>
+    <div class="card"><h3>Группа риска перед следующей РК</h3>
+      ${order.length ? `<div style="overflow-x:auto"><table class="plan"><thead><tr><th>Ученик</th><th>Рейтинг доверия</th><th>Что замечено</th></tr></thead><tbody>
+      ${order.slice(0, 12).map(id => { const t = A.trust[id], l = lbl(t.value);
+        return `<tr><td><b>${esc(nm(id))}</b>${grpTag(g, id)}</td><td style="min-width:130px"><b class="${l[1]}">${t.value}</b> <small class="hint">${l[0]}</small>${tBar(t.value)}</td>
+        <td style="text-align:left">${[...new Set(by[id].map(q => ANOM_KIND[q.kind]))].join("; ")}${t.pairs ? "; очень похожая работа с другим учеником" : ""}${t.flagged ? "; ваша пометка в " + t.flagged + " РК" : ""}</td></tr>`; }).join("")}</tbody></table></div>
+      <div class="hint">Идея: на следующей РК рассадить, дать разные варианты, спросить у доски по теме работы.</div>` : `<div class="hint">Пока ничего подозрительного. Нужно минимум 8 проверенных работ в РК и 3 урока с отметками о посещении, тогда появятся выводы.</div>`}</div>
+    <div class="card"><h3>Подозрительные результаты</h3>
+      ${risky.length ? `<div style="overflow-x:auto"><table class="plan"><thead><tr><th>Ученик</th><th>РК</th><th>Что заметил алгоритм</th><th>Вес</th></tr></thead><tbody>
+      ${risky.sort((a, b) => b.score - a.score).map(q => `<tr><td><b>${esc(nm(q.sid))}</b>${grpTag(g, q.sid)}</td><td>${esc(q.w.name)}</td><td style="text-align:left"><b>${ANOM_KIND[q.kind]}.</b><br><span class="hint">${esc(anomalyText(q))}</span></td><td>${fmt(r1(q.score))}</td></tr>`).join("")}</tbody></table></div>` : `<div class="hint">Не найдено.</div>`}</div>
+    ${A.pairs.length ? `<div class="card"><h3>Очень похожие работы</h3><div style="overflow-x:auto"><table class="plan"><thead><tr><th>РК</th><th>Пара</th><th>Совпадения</th></tr></thead><tbody>
+      ${A.pairs.sort((a, b) => b.z - a.z).map(q => `<tr><td>${esc(q.w.name)}</td><td style="text-align:left"><b>${esc(q.a.name)}</b> и <b>${esc(q.b.name)}</b></td><td>одинаковые баллы по ${q.match} из ${q.both} заданий, редкие совпадения: ${q.rare}</td></tr>`).join("")}</tbody></table></div>
+      <div class="hint">Учитывается, насколько редок одинаковый результат: совпавшие частичные баллы и правильные ответы на трудных заданиях весят больше, чем общие нули.</div></div>` : ""}
+    ${A.sig.some(q => q.kind === "drop") ? `<div class="card"><h3>Резкие падения (для сведения)</h3>${A.sig.filter(q => q.kind === "drop").map(q => `<div class="row" style="margin:4px 0"><span class="grow">${esc(nm(q.sid))}${grpTag(g, q.sid)}</span><span class="hint">${esc(q.from.w.name)}: ${Math.round(q.from.pct)}% → ${esc(q.w.name)}: ${Math.round(q.cur.pct)}%</span></div>`).join("")}</div>` : ""}
+    <div class="card"><h3>Рейтинг доверия, весь класс</h3><div style="overflow-x:auto"><table class="plan"><thead><tr><th>Ученик</th><th>Рейтинг</th><th>Работа на уроках</th><th>Сигналы</th></tr></thead><tbody>
+      ${trows.map(({x, t}) => { const l = lbl(t.value); return `<tr><td>${esc(x.name)}${grpTag(g, x.id)}</td><td style="min-width:130px"><b class="${l[1]}">${t.value}</b>${tBar(t.value)}</td>
+        <td>${t.act ? fmt(r1(t.act.a)) + " б./урок" : "мало данных"}${t.apc != null ? ` <small class="hint">(выше, чем у ${Math.round(t.apc)}%)</small>` : ""}</td><td>${t.signals + t.pairs + t.flagged || ""}</td></tr>`; }).join("")}</tbody></table></div>
+      <div class="hint">Старт — 50. Выше работа на уроках, выше стартовое значение; каждая аномалия, похожая работа и ваша пометка вычитают баллы.</div></div>
+    <div style="height:30px"></div></div>`;
+  main.querySelector("#back").onclick = () => { ui.tab = "settings"; render(); };
+  main.querySelectorAll("#lv button").forEach(b => b.onclick = () => { ui.anomLvl = +b.dataset.l; renderAnomaly(g); });
+}
+
 // ---------- Итоги ----------
 const attCat = () => (S().markTypes.find(t => t.presence) || S().markTypes.find(t => t.absence) || {}).category || "attendance";
 function renderSummary(g) {
@@ -2083,6 +2231,7 @@ function renderSettings() {
       <p class="hint">Если другой преподаватель ведёт журнал в этом же репозитории, укажите его файл. Журнал читается только для просмотра: в вашем журнале видно, кто был отмечен отсутствующим у коллеги, есть кнопка «Взять посещаемость из журнала коллеги» (она заполняет только пустые клетки, ваши отметки не трогает) и столбец «Пропуски оба журнала» в итогах. Ученики сопоставляются по коду, а если его нет — по ФИО.</p>
       <div class="row"><input type="text" id="peerPath" placeholder="например: physics.json" value="${esc(gh.peer || "")}" style="width:220px"><button class="btn pri" id="peerSave">Сохранить</button></div>
       ${gh.peer ? `<p class="hint">${peer.err ? `<b style="color:var(--neg)">${esc(peer.err)}</b>` : peer.db ? `Подключено: ${esc(gh.peer)}${peer.at ? ", обновлено " + peer.at.toLocaleTimeString("ru-RU") : ""}` : "Загружаю…"}</p>` : ""}</div>` : ""}
+    <div class="card"><h3>🕵 Отслеживание списывания</h3><p class="hint">Рейтинг доверия учеников, поиск аномалий: хороший результат РК при слабой работе на уроках, резкие скачки между РК, странные наборы решённых заданий, очень похожие работы. Видно только вам.</p><button class="btn pri" id="anomOpen">Открыть</button></div>
     <div class="card"><h3>Оформление</h3><div class="seg" id="theme">${[["", "Как в системе"], ["light", "Светлая"], ["dark", "Тёмная"]].map(([v, n]) => `<button data-th="${v}" class="${th === v ? "on" : ""}">${n}</button>`).join("")}</div></div>
     ${groups().length > 1 ? `<div class="card"><h3>Параллельные группы</h3>
       <p class="hint">Если вы ведёте несколько групп по одной программе: отметьте их здесь. Уроки (даты, темы, заметки) и контрольные (РК, задания, вес) станут общими: добавили или изменили в одной — появится в другой. Ученики и баллы у каждой группы свои. В статистике РК появится режим «вместе».</p>
@@ -2143,6 +2292,7 @@ function renderSettings() {
     if (ghState.err || !ghState.last) { const err = ghState.err || "Нет связи с GitHub"; gh = null; ghState.err = ""; renderSettings(); toast(err); return; }
     ghSave(); toast("Подключено. Данные этого устройства объединены с репозиторием."); render();
   };
+  if ($("#anomOpen")) $("#anomOpen").onclick = () => { if (!G()) return toast("Сначала выберите группу или класс"); ui.tab = "anomaly"; render(); };
   if ($("#encOn")) $("#encOn").onclick = async () => {
     const a = $("#ep1").value, b2 = $("#ep2").value;
     if (a.length < 8) return toast("Пароль не короче 8 символов"); if (a !== b2) return toast("Пароли не совпадают");
