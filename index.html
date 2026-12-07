@@ -138,6 +138,7 @@ table.sum{border-collapse:collapse;background:var(--card);min-width:100%}
 .grid td.wc input.wi:focus{outline:2px solid var(--primary);outline-offset:-2px;background:var(--input)}
 .grid td.wc.w-full{background:var(--okbg)!important;color:var(--pos)}
 .hl{background:rgba(46,160,67,.30)!important;border-radius:4px}
+.pn{color:var(--neg);font-size:10px;font-weight:700;margin-left:3px;white-space:nowrap}
 .grid td.wc.w-part{background:var(--exc)!important}
 .grid td.wc.w-zero{background:var(--abs)!important;color:var(--neg)}
 .grid td.wc.w-abs{opacity:.4}
@@ -166,6 +167,7 @@ table.sum{border-collapse:collapse;background:var(--card);min-width:100%}
   <button data-tab="students">Ученики</button>
   <button data-tab="works">Работы</button>
   <button data-tab="summary">Итоги</button>
+  <button data-tab="penalties">Штрафы</button>
   <button data-tab="plan">План баллов</button>
   <button data-tab="income">Доход</button>
   <button data-tab="settings">Настройки</button>
@@ -250,6 +252,9 @@ function ensureSettings() {
     s.worksScheme = true;
   }
   if (s.rkWeight == null) s.rkWeight = 10;
+  // Штрафы за дисциплину: значение по умолчанию и список причин (ts не меняем)
+  if (s.penDefault == null) s.penDefault = 0.3;
+  if (!Array.isArray(s.penReasons)) s.penReasons = ["Разговоры", "Телефон", "Без тетради / учебника", "Опоздание", "Грубость", "Списывание"];
 }
 
 function loadLocal() {
@@ -279,13 +284,14 @@ function mergeDb(into, other) {
     let g = into.groups[gid];
     if (!g) { into.groups[gid] = og; ch = true; continue; }
     if ((og.ts || 0) > (g.ts || 0)) { g.name = og.name; g.deleted = og.deleted; g.link = og.link; g.ts = og.ts; ch = true; }
-    g.students ||= {}; g.lessons ||= {}; g.marks ||= {}; g.exam ||= {}; g.works ||= {}; g.results ||= {}; g.conf ||= {};
+    g.students ||= {}; g.lessons ||= {}; g.marks ||= {}; g.exam ||= {}; g.works ||= {}; g.results ||= {}; g.conf ||= {}; g.pen ||= {};
     ch = mergeMap(g.students, og.students) || ch;
     ch = mergeMap(g.works, og.works) || ch;
     for (const wid in og.results || {}) { g.results[wid] ||= {}; ch = mergeMap(g.results[wid], og.results[wid]) || ch; }
     ch = mergeMap(g.lessons, og.lessons) || ch;
     ch = mergeMap(g.exam, og.exam) || ch;
     ch = mergeMap(g.conf, og.conf) || ch;
+    ch = mergeMap(g.pen, og.pen) || ch;
     for (const lid in og.marks || {}) { g.marks[lid] ||= {}; ch = mergeMap(g.marks[lid], og.marks[lid]) || ch; }
   }
   if (into === db) { ensureSettings(); if (reconcileLinks()) ch = true; }
@@ -390,7 +396,14 @@ function classGroup(link) {
     ownKeys: () => parts().flatMap(x => Object.keys(x.conf || {})),
     getOwnPropertyDescriptor: (_, id) => { const v = parts().map(x => (x.conf || {})[id]).find(Boolean); return v === undefined ? undefined : {value: v, enumerable: true, configurable: true, writable: true}; },
   });
-  return {id: "class:" + link, link, virtual: true, conf, deleted: false, ts: 0, ownerOf: sid => owner(sid), parts,
+  const pen = new Proxy({}, {
+    get: (_, id) => strKey(id) ? parts().map(x => (x.pen || {})[id]).find(Boolean) : undefined,
+    set: (_, id, v) => { const o = (v && v.sid && ownerOf(v.sid)) || prim(); (o.pen ||= {})[id] = v; return true; },
+    has: (_, id) => strKey(id) && parts().some(x => id in (x.pen || {})),
+    ownKeys: () => parts().flatMap(x => Object.keys(x.pen || {})),
+    getOwnPropertyDescriptor: (_, id) => { const v = parts().map(x => (x.pen || {})[id]).find(Boolean); return v === undefined ? undefined : {value: v, enumerable: true, configurable: true, writable: true}; },
+  });
+  return {id: "class:" + link, link, virtual: true, conf, pen, deleted: false, ts: 0, ownerOf: sid => owner(sid), parts,
     get name() { return parts().map(x => x.name).join(" + "); },
     get lessons() { return prim().lessons; }, get works() { return prim().works; },
     students, exam: flat("exam"), marks: byId("marks", "lessons"), results: byId("results", "works")};
@@ -968,7 +981,7 @@ function render() {
     main.querySelector("#ng").onclick = () => newGroupDlg();
     return;
   }
-  ({journal: renderJournal, lessons: renderLessons, students: renderStudents, works: renderWorks, anomaly: renderAnomaly, summary: renderSummary, plan: renderPlan, income: renderIncome, settings: renderSettings})[ui.tab](g);
+  ({journal: renderJournal, lessons: renderLessons, students: renderStudents, works: renderWorks, anomaly: renderAnomaly, penalties: renderPenalties, summary: renderSummary, plan: renderPlan, income: renderIncome, settings: renderSettings})[ui.tab](g);
 }
 document.querySelectorAll("#tabs button").forEach(b => b.onclick = () => {
   if (b.dataset.tab === "works" && ui.tab === "works") ui.work = null;
@@ -1030,7 +1043,8 @@ function cellHtml(g, l, s, today) {
   const cls = ["c", a === 2 ? "abs" : a === 1 ? "exc" : "", l.date === today ? "today" : "", onlyPres ? "pres" : a ? "" : ptsCls(p)].join(" ");
   let hint = "";
   if (!cellHasAtt(m)) { const pa = peerAtt(g, s.id)?.get(l.date); if (pa === 1 || pa === 2) hint = `<span class="ph" title="В журнале коллеги: ${pa === 2 ? "Н" : "УП"}">${pa === 2 ? "н" : "уп"}?</span>`; }
-  return `<td class="${cls}" data-l="${l.id}" data-s="${s.id}">${esc(cellText(m))}${hint}</td>`;
+  const pv = penCell(g, l.id, s.id), pn = pv ? `<span class="pn" title="Штраф: −${fmt(pv)} б. (в итог пока не входит)">−${fmt(pv)}</span>` : "";
+  return `<td class="${cls}" data-l="${l.id}" data-s="${s.id}">${esc(cellText(m))}${pn}${hint}</td>`;
 }
 function refreshCell(g, td) {
   const l = g.lessons[td.dataset.l], s = g.students[td.dataset.s];
@@ -1043,6 +1057,7 @@ function refreshCell(g, td) {
 function markDlg(g, sid, lid) {
   const st = students(g);
   let i = st.findIndex(s => s.id === sid);
+  let pv = S().penDefault ?? 0.3;
   const m = modal(`<div class="hd"><button class="btn flat" id="prev">▲</button><div class="t" id="ttl"></div><button class="btn flat" id="next">▼</button></div>
     <div class="bd" id="bd"></div><div class="ft"><button class="btn flat" id="clr">Очистить</button><button class="btn pri" data-close>Готово</button></div>`);
   const commitNums = () => m.querySelectorAll("input[data-t]").forEach(inp => {
@@ -1071,8 +1086,19 @@ function markDlg(g, sid, lid) {
           <input class="num" inputmode="decimal" data-t="${t.id}" value="${x ? fmt(x.v) : ""}" placeholder="—"><span class="hint" style="width:50px">${t.maxPoints ? "из " + fmt(t.maxPoints) : ""}</span></div>`;
       }
     }
+    // Штрафы за дисциплину: отдельная статистика, в итоговые баллы пока не входят
+    const pl = penList(g).filter(p => p.lid === lid && p.sid === s.id);
+    html += `<div class="cat">Штраф за дисциплину <span class="hint" style="font-weight:400">(в итог пока не входит)</span></div>
+      ${pl.map(p => `<div class="row" style="margin:4px 0"><span class="grow"><b class="neg">−${fmt(p.v)}</b> ${esc(p.why || "Нарушение")}</span><button class="btn flat" data-pd="${p.id}" title="Убрать штраф">✕</button></div>`).join("")}
+      <div class="row" style="margin:6px 0"><span>Сколько баллов</span><input class="num" inputmode="decimal" id="penV" value="${fmt(pv)}" style="width:70px"></div>
+      <div>${(S().penReasons || []).map(r => `<button class="mk" data-pr="${esc(r)}">${esc(r)}</button>`).join("")}</div>
+      <div class="row" style="margin:4px 0"><input type="text" id="penW" placeholder="Другая причина" class="grow"><button class="btn" id="penAdd">＋ Штраф</button></div>`;
     const bd = m.querySelector("#bd"); bd.innerHTML = html;
-    bd.querySelectorAll(".mk").forEach(b => b.onclick = () => { toggleMark(g, lid, st[i].id, b.dataset.k); draw(); });
+    const addPen = why => { const v = num(bd.querySelector("#penV").value); if (v == null || v <= 0) return toast("Укажите значение штрафа больше нуля"); pv = v; penAdd(g, s.id, lid, v, why); draw(); };
+    bd.querySelectorAll("[data-pr]").forEach(b => b.onclick = () => addPen(b.dataset.pr));
+    bd.querySelector("#penAdd").onclick = () => addPen(bd.querySelector("#penW").value.trim());
+    bd.querySelectorAll("[data-pd]").forEach(b => b.onclick = () => { penDel(g, b.dataset.pd); draw(); });
+    bd.querySelectorAll(".mk[data-k]").forEach(b => b.onclick = () => { toggleMark(g, lid, st[i].id, b.dataset.k); draw(); });
     bd.querySelectorAll("input[data-t]").forEach(inp => inp.onchange = commitNums);
   };
   m.querySelector("#prev").onclick = () => { commitNums(); i--; draw(); };
@@ -1928,6 +1954,72 @@ function anomalyAnalysis(g) {
 }
 const zoneOf = (v, C) => v >= C.z2 ? ["вызвать к доске", "neg"] : v >= C.z1 ? ["наблюдать", "mid"] : ["норма", "pos"];
 const trustLbl = v => v >= 65 ? ["высокое", "pos"] : v >= 40 ? ["обычное", ""] : ["низкое", "neg"];
+// ---------- Штрафы за дисциплину ----------
+// g.pen[id] = {id, sid, lid, date, v, why, ts, deleted}. v — сколько баллов потеряно (положительное число).
+// В summary() штрафы НЕ вычитаются. Чтобы подключить к итогу позже: вычесть penTotal(g, sid) в summary().
+const penList = g => Object.values(g.pen || {}).filter(p => !p.deleted);
+const penCell = (g, lid, sid) => penList(g).filter(p => p.lid === lid && p.sid === sid).reduce((a, p) => a + p.v, 0);
+const penTotal = (g, sid, from, to) => penList(g).filter(p => p.sid === sid && (!from || p.date >= from) && (!to || p.date <= to)).reduce((a, p) => a + p.v, 0);
+function penAdd(g, sid, lid, v, why) {
+  const id = uid(), l = g.lessons[lid];
+  (g.pen ||= {})[id] = {id, sid, lid, date: l ? l.date : todayIso(), v, why: why || "", ts: now()};
+  changed(); return id;
+}
+function penDel(g, id) { const p = g.pen[id]; if (p) { g.pen[id] = {...p, deleted: true, ts: now()}; changed(); } }
+
+function renderPenalties(g) {
+  const s = S(), from = ui.penFrom || "", to = ui.penTo || "", all = ui.penScope === "all";
+  const gs = all ? groups() : [g];
+  const ev = [];
+  for (const x of gs) for (const p of penList(x)) {
+    if ((from && p.date < from) || (to && p.date > to)) continue;
+    const st = x.students[p.sid]; if (!st) continue;
+    const og = x.virtual ? x.ownerOf(p.sid) : x;
+    ev.push({p, sid: p.sid, name: st.name, gid: og.id, gname: og.name, key: og.id + "/" + p.sid, x});
+  }
+  const sum = a => a.reduce((t, e) => t + e.p.v, 0);
+  const total = sum(ev), nStud = gs.reduce((n, x) => n + students(x).length, 0);
+  const grp = (arr, kf) => { const m = new Map(); for (const e of arr) { const k = kf(e); (m.get(k) || m.set(k, []).get(k)).push(e); } return m; };
+  const top = (arr, kf) => { const c = grp(arr, kf); return [...c.entries()].sort((a, b) => b[1].length - a[1].length)[0]?.[0]; };
+  const byS = [...grp(ev, e => e.key).values()].map(a => ({a, name: a[0].name, gname: a[0].gname, gid: a[0].gid, n: a.length, v: sum(a), last: a.map(e => e.p.date).sort().pop(), why: top(a.filter(e => e.p.why), e => e.p.why)}))
+    .sort((a, b) => b.v - a.v || b.n - a.n || collator.compare(a.name, b.name));
+  const byR = [...grp(ev, e => e.p.why || "Без причины").entries()].map(([r, a]) => ({r, n: a.length, v: sum(a), u: new Set(a.map(e => e.key)).size})).sort((a, b) => b.v - a.v);
+  const byD = [...grp(ev, e => e.p.date).entries()].map(([d, a]) => ({d, n: a.length, v: sum(a), names: [...new Set(a.map(e => e.name))]})).sort((a, b) => a.d < b.d ? 1 : -1);
+  const byG = [...grp(ev, e => e.gid).values()].map(a => { const gg = db.groups[a[0].gid]; const ns = gg ? students(gg).length : 0; return {name: a[0].gname, n: a.length, v: sum(a), u: new Set(a.map(e => e.key)).size, ns}; }).sort((a, b) => b.v - a.v);
+  const maxV = Math.max(0, ...byS.map(r => r.v));
+  const kpi = (lab, v, sub) => `<div class="kpi"><span class="hint">${lab}</span><b>${v}</b>${sub ? `<span class="hint">${sub}</span>` : ""}</div>`;
+  const tbl = (head, rows) => rows.length ? `<div style="overflow-x:auto"><table class="plan"><thead><tr>${head.map(h => `<th>${h}</th>`).join("")}</tr></thead><tbody>${rows.join("")}</tbody></table></div>` : `<div class="hint">Пока пусто.</div>`;
+  const dt = d => ruDate(d, {day: "2-digit", month: "2-digit", year: "2-digit"});
+  main.innerHTML = `<div class="pad">
+    <div class="card"><div class="hint">Штраф ставится в журнале: нажмите клетку ученика на нужном уроке → внизу «Штраф за дисциплину». Здесь — отдельная статистика. <b>В итоговые баллы штрафы пока не входят.</b></div>
+      <div class="row" style="margin-top:8px;flex-wrap:wrap">
+        <div class="seg"><button data-sc="cur" class="${all ? "" : "on"}">${esc(g.virtual ? "Класс" : "Группа")}</button><button data-sc="all" class="${all ? "on" : ""}">Все группы</button></div>
+        <span class="hint">с</span><input type="date" id="pf" value="${from}"><span class="hint">по</span><input type="date" id="pt" value="${to}">
+        ${from || to ? `<button class="btn flat" id="pc">Сбросить даты</button>` : ""}</div></div>
+    <div class="kpis">${kpi("Нарушений", ev.length)}${kpi("Потеряно баллов", fmt(total))}${kpi("Учеников со штрафами", byS.length, "из " + nStud)}${kpi("Средний штраф", ev.length ? fmt(Math.round(total / ev.length * 100) / 100) : "—")}</div>
+    <div class="card"><h3>Кто нарушает чаще всех</h3>
+      ${tbl(["Ученик", "Раз", "Баллов", "Последний", "Чаще всего"], byS.map(r => `<tr><td style="text-align:left"><b>${esc(r.name)}</b>${all || g.virtual ? ` <small class="hint">${esc(r.gname)}</small>` : ""}<div class="bar2"><i class="neg" style="width:${maxV ? r.v / maxV * 100 : 0}%"></i></div></td><td>${r.n}</td><td><b>−${fmt(r.v)}</b></td><td>${dt(r.last)}</td><td style="text-align:left">${esc(r.why || "—")}</td></tr>`))}</div>
+    ${byG.length > 1 ? `<div class="card"><h3>По группам</h3>${tbl(["Группа", "Нарушений", "Баллов", "Учеников со штрафами", "Баллов на ученика"], byG.map(r => `<tr><td style="text-align:left"><b>${esc(r.name)}</b></td><td>${r.n}</td><td>−${fmt(r.v)}</td><td>${r.u} из ${r.ns}</td><td>${r.ns ? fmt(Math.round(r.v / r.ns * 100) / 100) : "—"}</td></tr>`))}</div>` : ""}
+    <div class="card"><h3>По причинам</h3>${tbl(["Причина", "Раз", "Баллов", "Учеников"], byR.map(r => `<tr><td style="text-align:left"><b>${esc(r.r)}</b></td><td>${r.n}</td><td>−${fmt(r.v)}</td><td>${r.u}</td></tr>`))}</div>
+    <div class="card"><h3>По датам</h3>${tbl(["Дата", "Раз", "Баллов", "Кто"], byD.map(r => `<tr><td>${dt(r.d)}</td><td>${r.n}</td><td>−${fmt(r.v)}</td><td style="text-align:left">${r.names.map(esc).join(", ")}</td></tr>`))}</div>
+    <div class="card"><h3>Все записи</h3>
+      ${ev.length ? [...ev].sort((a, b) => a.p.date < b.p.date ? 1 : a.p.date > b.p.date ? -1 : b.p.ts - a.p.ts).slice(0, 150).map(e => `<div class="item"><div class="grow"><b>${esc(e.name)}</b> <span class="hint">${dt(e.p.date)}${all || g.virtual ? " · " + esc(e.gname) : ""}</span><div>${esc(e.p.why || "Нарушение")}</div></div><b class="neg">−${fmt(e.p.v)}</b><button class="btn flat" data-pd="${e.p.id}" data-pg="${e.gid}" title="Удалить запись">✕</button></div>`).join("") + (ev.length > 150 ? `<div class="hint">Показаны последние 150 из ${ev.length}.</div>` : "") : `<div class="hint">Записей нет.</div>`}</div>
+    <details class="card"><summary><b>Настройки штрафов</b></summary>
+      <div class="row" style="margin:8px 0"><span class="grow">Значение по умолчанию, баллов</span><input class="num" inputmode="decimal" id="pdef" value="${fmt(s.penDefault ?? 0.3)}" style="width:80px"></div>
+      <label>Причины (по одной в строке) — кнопки быстрого выбора в журнале</label><textarea rows="6" id="prs">${esc((s.penReasons || []).join("\n"))}</textarea>
+      <div class="row" style="margin-top:6px"><button class="btn pri" id="psave">Сохранить</button></div></details>
+  </div>`;
+  main.querySelectorAll("[data-sc]").forEach(b => b.onclick = () => { ui.penScope = b.dataset.sc; render(); });
+  main.querySelector("#pf").onchange = e => { ui.penFrom = e.target.value; render(); };
+  main.querySelector("#pt").onchange = e => { ui.penTo = e.target.value; render(); };
+  if (main.querySelector("#pc")) main.querySelector("#pc").onclick = () => { ui.penFrom = ui.penTo = ""; render(); };
+  main.querySelectorAll("[data-pd]").forEach(b => b.onclick = () => confirmDlg("Удалить штраф?", "Запись будет убрана из статистики.", () => { const e = ev.find(e => e.p.id === b.dataset.pd); if (e) { penDel(e.x, e.p.id); render(); } }));
+  main.querySelector("#psave").onclick = () => {
+    const v = num(main.querySelector("#pdef").value); if (v == null || v <= 0) return toast("Значение по умолчанию должно быть больше нуля");
+    s.penDefault = v; s.penReasons = main.querySelector("#prs").value.split("\n").map(x => x.trim()).filter(Boolean); s.ts = now(); changed(); toast("Сохранено"); render();
+  };
+}
+
 function renderAnomaly(g) {
   const A = anomalyAnalysis(g), C = A.C, nm = id => g.students[id]?.name || "?", gt = id => grpTag(g, id);
   const last = A.ws.filter(w => A.items.some(i => i.w.id === w.id)).pop();
