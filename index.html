@@ -138,6 +138,7 @@ table.sum{border-collapse:collapse;background:var(--card);min-width:100%}
 .grid td.wc input.wi:focus{outline:2px solid var(--primary);outline-offset:-2px;background:var(--input)}
 .grid td.wc.w-full{background:var(--okbg)!important;color:var(--pos)}
 .hl{background:rgba(46,160,67,.30)!important;border-radius:4px}
+.exg{display:grid;grid-template-columns:minmax(300px,380px) minmax(0,1fr);gap:12px;align-items:start}@media(max-width:900px){.exg{grid-template-columns:1fr}}
 .pn{color:var(--neg);font-size:10px;font-weight:700;margin-left:3px;white-space:nowrap}
 .grid td.wc.w-part{background:var(--exc)!important}
 .grid td.wc.w-zero{background:var(--abs)!important;color:var(--neg)}
@@ -168,6 +169,7 @@ table.sum{border-collapse:collapse;background:var(--card);min-width:100%}
   <button data-tab="works">Работы</button>
   <button data-tab="summary">Итоги</button>
   <button data-tab="penalties">Штрафы</button>
+  <button data-tab="export">Экспорт</button>
   <button data-tab="plan">План баллов</button>
   <button data-tab="income">Доход</button>
   <button data-tab="settings">Настройки</button>
@@ -981,7 +983,7 @@ function render() {
     main.querySelector("#ng").onclick = () => newGroupDlg();
     return;
   }
-  ({journal: renderJournal, lessons: renderLessons, students: renderStudents, works: renderWorks, anomaly: renderAnomaly, penalties: renderPenalties, summary: renderSummary, plan: renderPlan, income: renderIncome, settings: renderSettings})[ui.tab](g);
+  ({journal: renderJournal, lessons: renderLessons, students: renderStudents, works: renderWorks, anomaly: renderAnomaly, penalties: renderPenalties, export: renderExport, summary: renderSummary, plan: renderPlan, income: renderIncome, settings: renderSettings})[ui.tab](g);
 }
 document.querySelectorAll("#tabs button").forEach(b => b.onclick = () => {
   if (b.dataset.tab === "works" && ui.tab === "works") ui.work = null;
@@ -1814,6 +1816,222 @@ function studentSheetDlg(kind, g, w) {
     el.download = title.split(" · ").slice(0, 2).join(" ").replace(/[\\/:*?"<>|]/g, "_") + ".html"; el.click();
     close();
   });
+}
+
+// ---------- Экспорт: настраиваемая таблица для учеников и отдельная статистика ----------
+// Настройки лежат в S().exp (синхронизируются), шаблоны в S().expPresets. Пометок учителя (списывание, зелёные отметки, заметки) в файлах нет.
+const expDef = () => ({scope: "", title: "", note: "", theme: "dark", short: false, sort: "name", avg: false, ord: [], on: {}, lh: "topic", dates: true, types: {}, empty: "—", pres: "", noEmpty: true, past: true, from: "", to: "", n: 3, sg: {}, blocks: {}, top: 5});
+const expCfg = () => ({...expDef(), ...JSON.parse(JSON.stringify(S().exp || {}))});
+function expScopes() {
+  const gs = groups(), links = [...new Set(gs.map(g => g.link).filter(Boolean))];
+  return [...links.map(l => ({id: "class:" + l, label: "Класс: " + gs.filter(g => g.link === l).map(g => g.name).join(" + ")})), ...gs.map(g => ({id: g.id, label: g.name}))];
+}
+function expCatalog(g) {
+  const cwT = S().markTypes.filter(t => t.category === "classwork"), cap = S().categories.find(c => c.id === "classwork")?.cap;
+  const c = [["num", "№ по порядку", false]];
+  if (g.virtual) c.push(["grp", "Группа", true]);
+  c.push(["lessons", "Уроки по дням: отметки в клетках", true], ["att", "Посещено (из проведённых уроков)", false], ["attp", "Посещаемость, %", false],
+    ["absu", "Пропуски без уважительной (Н)", false], ["abse", "Пропуски по уважительной (УП)", false], ["cw", "Работа на уроке, баллы" + (cap ? ` (до ${fmt(cap)})` : ""), true]);
+  for (const t of cwT) c.push(["cnt:" + t.id, `«${t.short}» ${t.name}: сколько раз`, false], ["pts:" + t.id, `«${t.short}» ${t.name}: баллы`, false]);
+  c.push(["rk", "РК: баллы одним столбцом", true], ["rkeach", "Каждая РК отдельно: баллы", false], ["rkpct", "РК: средний процент", false], ["total", "Всего баллов", true], ["grade", "Оценка", false], ["place", "Место по сумме баллов", false]);
+  return c.map(([id, label, def]) => ({id, label, def}));
+}
+const expOrder = (cat, c) => { const ids = cat.map(x => x.id), o = (c.ord || []).filter(i => ids.includes(i)); for (const i of ids) if (!o.includes(i)) o.push(i); return o; };
+function expInfo(g) {
+  const out = {}, rs = students(g).map(s => ({s, r: summary(g, s.id)})), ls = lessons(g);
+  const sorted = rs.map(x => x.r.total).sort((a, b) => b - a);
+  for (const {s, r} of rs) {
+    const cnt = {}, pts = {};
+    for (const l of ls) for (const x of cellMarks(g, l.id, s.id)) { const t = typeOf(x.t); if (!t) continue; cnt[t.id] = (cnt[t.id] || 0) + 1; pts[t.id] = (pts[t.id] || 0) + (t.numeric ? (x.v || 0) : t.points); }
+    const cwCat = r.cats.find(c => c.id === "classwork");
+    out[s.id] = {s, r, cnt, pts, cw: cwCat ? cwCat.value : 0, rk: r.rk.reduce((a, y) => a + (y.sc ? y.sc.pts : 0), 0), place: sorted.indexOf(r.total) + 1};
+  }
+  return out;
+}
+function expModel(g, c, limit) {
+  const cat = expCatalog(g), ord = expOrder(cat, c).filter(i => i !== "num"), on = id => c.on[id] ?? cat.find(x => x.id === id)?.def;
+  const today = todayIso(), info = expInfo(g), ws = workList(g), allL = lessons(g), rows0 = students(g);
+  const shown = t => c.types[t] !== false;
+  const cellOf2 = (l, sid) => {
+    const raw = cellMarks(g, l.id, sid).filter(x => typeOf(x.t)), vis = raw.filter(x => !typeOf(x.t).presence && shown(x.t));
+    const t = vis.map(x => { const ty = typeOf(x.t); return ty.short + (ty.numeric && x.v != null ? fmt(x.v) : ""); }).join(" ");
+    const ab = vis.map(x => typeOf(x.t)).filter(ty => ty.absence);
+    if (t) return {t, c: ab.length ? (ab.some(ty => !ty.excused) ? "xn" : "xe") : "xw"};
+    return {t: c.pres && raw.some(x => typeOf(x.t).presence) ? c.pres : c.empty, c: "x0"};
+  };
+  let ls = allL.filter(l => (!c.past || l.date <= today) && (!c.from || l.date >= c.from) && (!c.to || l.date <= c.to));
+  if (c.noEmpty) ls = ls.filter(l => rows0.some(s => cellOf2(l, s.id).c !== "x0"));
+  const cols = [];
+  if (on("num")) cols.push({k: "num", h: "№", cls: "n", get: (x, i) => ({t: String(i + 1)})});
+  cols.push({k: "name", h: "Ученик", cls: "nm", get: x => ({t: c.short ? shortName(x.s.name) : x.s.name})});
+  const cwCap = S().categories.find(q => q.id === "classwork")?.cap;
+  const wsFull = ws.filter(w => workMax(w) > 0), wSum = wsFull.reduce((a, w) => a + workWeight(w), 0);
+  for (const id of ord) {
+    if (!on(id)) continue;
+    if (id === "grp") cols.push({k: id, h: "Группа", get: x => ({t: g.ownerOf(x.s.id).name})});
+    else if (id === "lessons") ls.forEach(l => {
+      const i = allL.indexOf(l) + 1, top = c.lh === "date" ? ruDate(l.date, {day: "2-digit", month: "2-digit"}) : (c.lh === "num" || !l.topic ? "Урок " + i : l.topic);
+      cols.push({k: "l:" + l.id, h: top, s: c.dates && c.lh !== "date" ? ruDate(l.date, {day: "2-digit", month: "2-digit"}) : "", cls: "ls", get: x => cellOf2(l, x.s.id)});
+    });
+    else if (id === "att") cols.push({k: id, h: "Посещено", get: x => ({t: x.r.past ? `${x.r.attended} из ${x.r.past}` : "", v: x.r.attended})});
+    else if (id === "attp") cols.push({k: id, h: "Посещаемость", s: "%", get: x => { const v = x.r.past ? x.r.attended / x.r.past * 100 : null; return {t: v == null ? "" : Math.round(v) + "%", v}; }});
+    else if (id === "absu") cols.push({k: id, h: "Пропуски", s: "Н", get: x => ({t: String(x.r.absU), v: x.r.absU})});
+    else if (id === "abse") cols.push({k: id, h: "Пропуски", s: "УП", get: x => ({t: String(x.r.absE), v: x.r.absE})});
+    else if (id === "cw") cols.push({k: id, h: "Работа на уроке", s: cwCap ? "до " + fmt(cwCap) : "", cls: "b", get: x => ({t: fmt(r1(x.cw)), v: x.cw})});
+    else if (id.startsWith("cnt:")) { const t = typeOf(id.slice(4)); if (t) cols.push({k: id, h: `«${t.short}»`, s: "раз", get: x => ({t: String(x.cnt[t.id] || 0), v: x.cnt[t.id] || 0})}); }
+    else if (id.startsWith("pts:")) { const t = typeOf(id.slice(4)); if (t) cols.push({k: id, h: `«${t.short}»`, s: "баллы", get: x => ({t: fmt(r1(x.pts[t.id] || 0)), v: x.pts[t.id] || 0})}); }
+    else if (id === "rk") cols.push({k: id, h: "РК", s: wSum ? "до " + fmt(Math.round(wSum * 100) / 100) : "", cls: "b", get: x => ({t: fmt(r1(x.rk)), v: x.rk})});
+    else if (id === "rkeach") for (const w of wsFull) cols.push({k: "rk:" + w.id, h: w.name, s: "до " + fmt(workWeight(w)), get: x => { const sc = workScore(g, w, x.s.id); return sc ? {t: fmt(r1(sc.pts)), v: sc.pts} : {t: resultOf(g, w.id, x.s.id)?.abs ? "н/п" : "—"}; }});
+    else if (id === "rkpct") cols.push({k: id, h: "РК", s: "средний %", get: x => ({t: x.r.rkAvg == null ? "" : Math.round(x.r.rkAvg) + "%", v: x.r.rkAvg})});
+    else if (id === "total") cols.push({k: id, h: "Всего", cls: "b", get: x => ({t: fmt(r1(x.r.total)), v: x.r.total})});
+    else if (id === "grade") cols.push({k: id, h: "Оценка", get: x => ({t: x.r.grade || ""})});
+    else if (id === "place") cols.push({k: id, h: "Место", get: x => ({t: String(x.place), v: x.place})});
+  }
+  const sk = {total: "total", cw: "cw", rk: "rk"}[c.sort];
+  let list = rows0.map(s => info[s.id]);
+  if (c.sort === "total") list = [...list].sort((a, b) => b.r.total - a.r.total || collator.compare(a.s.name, b.s.name));
+  else if (c.sort === "cw") list = [...list].sort((a, b) => b.cw - a.cw || collator.compare(a.s.name, b.s.name));
+  else if (c.sort === "rk") list = [...list].sort((a, b) => b.rk - a.rk || collator.compare(a.s.name, b.s.name));
+  const all = list.map((x, i) => cols.map(col => col.get(x, i)));
+  let foot = null;
+  if (c.avg) foot = cols.map((col, j) => {
+    if (col.k === "name") return {t: "Среднее", c: "f"};
+    const vs = all.map(r => r[j].v).filter(v => v != null && !isNaN(v));
+    if (!vs.length || col.cls === "ls" || col.k === "place" || col.k === "num") return {t: "", c: "f"};
+    const m = vs.reduce((a, b) => a + b, 0) / vs.length;
+    return {t: col.k === "attp" || col.k === "rkpct" ? Math.round(m) + "%" : fmt(r1(m)), c: "f"};
+  });
+  const rows = limit ? all.slice(0, limit) : all;
+  const title = c.title || `Работа на уроке и посещаемость · ${g.name}`;
+  return {title, sub: [c.note, "на " + ruDate(todayIso(), {day: "numeric", month: "long", year: "numeric"})].filter(Boolean).join(" · "), cols, rows, foot, sortKey: sk, total: all.length};
+}
+function expCss(theme) {
+  const d = theme !== "light", v = d ? {bg: "#161a24", pan: "#1c2130", th: "#232a3d", tx: "#e8ebf4", mu: "#8b93a8", ln: "#2c3348", gr: "#5fd170", rd: "#ff7070", am: "#f2b83d", zb: "#1a1f2d"} : {bg: "#fff", pan: "#fff", th: "#eef1f7", tx: "#1d2230", mu: "#667", ln: "#cfd5e2", gr: "#1f8a3a", rd: "#c62828", am: "#b26a00", zb: "#f7f8fb"};
+  return `*{box-sizing:border-box}body{margin:0;padding:18px;background:${v.bg};color:${v.tx};font-family:system-ui,-apple-system,Segoe UI,Roboto,Arial,sans-serif;font-size:14px}h1{font-size:20px;margin:0 0 4px}.sub{color:${v.mu};margin:0 0 14px}.w{overflow-x:auto;border:1px solid ${v.ln};border-radius:10px;background:${v.pan}}table{border-collapse:collapse;width:100%}th,td{padding:7px 12px;text-align:center;border-bottom:1px solid ${v.ln};white-space:nowrap}th{background:${v.th};font-weight:600;position:sticky;top:0}th small{display:block;font-weight:400;color:${v.mu};font-size:11px}tbody tr:nth-child(even) td{background:${v.zb}}td.nm,th.nm{text-align:left;position:sticky;left:0;background:${v.pan};z-index:1}tbody tr:nth-child(even) td.nm{background:${v.zb}}td.nm{font-weight:500}td.x0{color:${v.mu}}td.xw{color:${v.gr};font-weight:600}td.xn{color:${v.rd};font-weight:600}td.xe{color:${v.am};font-weight:600}td.b{font-weight:700;font-size:15px}td.n,th.n{color:${v.mu};width:1%}tr.f td{font-weight:700;border-top:2px solid ${v.ln};background:${v.th}!important}.ar{color:${v.gr}}.st{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:12px}.cd{border:1px solid ${v.ln};border-radius:10px;background:${v.pan};padding:12px 14px}.cd h3{margin:0 0 8px;font-size:15px}.cd h2{margin:18px 0 8px;font-size:17px}.rw{display:grid;grid-template-columns:22px 1fr auto;gap:8px;align-items:center;padding:3px 0}.rw i{display:block;height:5px;border-radius:3px;background:${v.gr};margin-top:3px;opacity:.7}.rw .p{color:${v.mu}}.rw b{font-variant-numeric:tabular-nums}.nt{color:${v.mu};font-size:13px;margin-top:6px}h2.sec{font-size:17px;margin:18px 0 8px}@media print{body{background:#fff;color:#000;padding:6mm}.w{border:0}}`;
+}
+function expTableHtml(m, theme, full) {
+  const th = (c, i) => `<th class="${c.cls === "nm" ? "nm" : c.cls === "n" ? "n" : ""}">${esc(c.h)}${m.sortKey === c.k ? ' <span class="ar">▼</span>' : ""}${c.s ? `<small>${esc(c.s)}</small>` : ""}</th>`;
+  const td = (x, c) => `<td class="${(c.cls === "ls" ? x.c : (c.cls || ""))}">${esc(x.t)}</td>`;
+  const body = `<h1>${esc(m.title)}</h1><p class="sub">${esc(m.sub)}</p><div class="w"><table><thead><tr>${m.cols.map(th).join("")}</tr></thead><tbody>${m.rows.map(r => `<tr>${r.map((x, j) => td(x, m.cols[j])).join("")}</tr>`).join("")}${m.foot ? `<tr class="f">${m.foot.map(x => `<td>${esc(x.t)}</td>`).join("")}</tr>` : ""}</tbody></table></div>${full ? "" : `<p class="sub">Показано учеников: ${m.rows.length} из ${m.total}</p>`}`;
+  return `<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(m.title)}</title><style>${expCss(theme)}</style><body>${body}</body></html>`;
+}
+function expCsv(m) {
+  const q = v => { v = String(v ?? ""); return /[;"\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v; };
+  return "﻿" + [m.cols.map(c => c.h + (c.s ? " " + c.s : "")), ...m.rows, ...(m.foot ? [m.foot] : [])].map(r => r.map(x => q(typeof x === "string" ? x : x.t !== undefined ? x.t : x)).join(";")).join("\r\n");
+}
+// Статистика: отдельный файл
+function expBlocksCatalog() {
+  return [...S().markTypes.filter(t => t.category === "classwork").map(t => ({id: "t:" + t.id, label: `Чаще всех: ${t.name}`, def: true})),
+    {id: "cw", label: "Больше всех баллов за работу на уроке", def: false}, {id: "att", label: "Посещаемость (без пропусков)", def: false},
+    {id: "rk", label: "Результаты РК (лучшие)", def: false}, {id: "cmp", label: "Сравнение групп между собой", def: true}];
+}
+function expStats(c) {
+  const sc = expScopes(), anyClass = sc.some(s => isClass(s.id)), chosen = sc.filter(s => c.sg[s.id] ?? (anyClass ? isClass(s.id) : true));
+  const bl = expBlocksCatalog().filter(b => c.blocks[b.id] ?? b.def), has = id => bl.some(b => b.id === id), secs = [], cmp = [];
+  for (const s of chosen) {
+    const g = groupById(s.id); if (!g || !students(g).length) continue;
+    const st = students(g), info = expInfo(g), nm = x => (c.short ? shortName(x.name) : x.name) + (g.virtual ? " (" + g.ownerOf(x.id).name.replace(/^Группа\s*/, "гр. ") + ")" : "");
+    const blocks = [];
+    const rank = (title, val, txt) => {
+      let rows = st.map(x => ({n: nm(x), v: val(x), x})).filter(r => r.v > 0).sort((a, b) => b.v - a.v || collator.compare(a.n, b.n));
+      if (rows.length > c.top) { const lim = rows[c.top - 1].v; rows = rows.filter((r, i) => i < c.top || r.v === lim); }
+      blocks.push({title, rows: rows.map(r => ({n: r.n, t: txt(r.x, r.v), w: r.v / (rows[0].v || 1)}))});
+    };
+    for (const t of S().markTypes.filter(t => t.category === "classwork")) if (has("t:" + t.id))
+      rank(`Чаще всех: ${t.name}`, x => info[x.id].cnt[t.id] || 0, (x, v) => `${v} ${v % 10 >= 2 && v % 10 <= 4 && (v < 10 || v > 20) ? "раза" : "раз"}` + (t.numeric || t.points ? ` · ${fmt(r1(info[x.id].pts[t.id] || 0))} б.` : ""));
+    if (has("cw")) rank("Больше всех баллов за работу на уроке", x => info[x.id].cw, (x, v) => fmt(r1(v)) + " б.");
+    if (has("att")) { const z = st.filter(x => info[x.id].r.past > 0 && !info[x.id].r.absU && !info[x.id].r.absE); blocks.push({title: "Посещаемость", rows: [], note: z.length ? `Без единого пропуска (${z.length}): ${z.map(nm).join(", ")}` : "Учеников без пропусков нет"}); }
+    if (has("rk")) {
+      rank("Лучший средний результат за РК", x => info[x.id].r.rkAvg || 0, (x, v) => Math.round(v) + "%");
+      const best = workList(g).map(w => { let b = null; for (const x of st) { const q = workScore(g, w, x.id); if (q && (!b || q.pct > b.pct)) b = {n: nm(x), pct: q.pct}; } return b ? `${w.name}: ${b.n} — ${Math.round(b.pct)}%` : null; }).filter(Boolean);
+      if (best.length) blocks.push({title: "Лучшие результаты по каждой РК", rows: [], note: best.join("; ")});
+    }
+    secs.push({label: s.label, blocks});
+    const n = st.length || 1, av = f => st.reduce((a, x) => a + f(info[x.id]), 0) / n, atts = st.filter(x => info[x.id].r.past > 0), rks = st.filter(x => info[x.id].r.rkAvg != null);
+    cmp.push([s.label, st.length, fmt(r1(av(i => i.cw))), atts.length ? Math.round(atts.reduce((a, x) => a + info[x.id].r.attended / info[x.id].r.past, 0) / atts.length * 100) + "%" : "—", rks.length ? Math.round(rks.reduce((a, x) => a + info[x.id].r.rkAvg, 0) / rks.length) + "%" : "—", fmt(r1(av(i => i.rk)))]);
+  }
+  const title = (c.title ? c.title + " · " : "") + "Статистика", date = ruDate(todayIso(), {day: "numeric", month: "long", year: "numeric"});
+  const showCmp = has("cmp") && cmp.length > 1;
+  const html = `<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title><style>${expCss(c.theme)}</style><body><h1>${esc(title)}</h1><p class="sub">${esc(date)}</p>
+    ${showCmp ? `<div class="cd" style="margin-bottom:12px"><h3>Сравнение групп</h3><div class="w"><table><thead><tr>${["Группа", "Учеников", "Работа на уроке, средний балл", "Посещаемость", "РК, средний %", "РК, средние баллы"].map((h, i) => `<th class="${i ? "" : "nm"}">${esc(h)}</th>`).join("")}</tr></thead><tbody>${cmp.map(r => `<tr>${r.map((x, i) => `<td class="${i ? "" : "nm"}">${esc(x)}</td>`).join("")}</tr>`).join("")}</tbody></table></div></div>` : ""}
+    ${secs.map(s => `${secs.length > 1 ? `<h2 class="sec">${esc(s.label)}</h2>` : ""}<div class="st">${s.blocks.map(b => `<div class="cd"><h3>${esc(b.title)}</h3>${b.rows.map((r, i) => `<div class="rw"><span class="p">${i + 1}</span><span>${esc(r.n)}<i style="width:${Math.round(r.w * 100)}%"></i></span><b>${esc(r.t)}</b></div>`).join("")}${b.note ? `<div class="nt">${esc(b.note)}</div>` : ""}${!b.rows.length && !b.note ? '<div class="nt">Пока нет данных</div>' : ""}</div>`).join("")}</div>`).join("")}</body></html>`;
+  const text = [title + " · " + date, ...(showCmp ? ["", "Сравнение групп:", ...cmp.map(r => `${r[0]}: учеников ${r[1]}, работа на уроке ${r[2]} б., посещаемость ${r[3]}, РК ${r[4]}`)] : []),
+    ...secs.flatMap(s => [...(secs.length > 1 ? ["", "== " + s.label + " =="] : []), ...s.blocks.flatMap(b => ["", b.title, ...b.rows.map((r, i) => `${i + 1}. ${r.n} — ${r.t}`), ...(b.note ? [b.note] : [])])])].join("\n");
+  return {html, text, title};
+}
+const expFile = (name, mime, data) => { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([data], {type: mime})); a.download = name.replace(/[\\/:*?"<>|]/g, "_"); a.style.display = "none"; document.body.appendChild(a); a.click(); setTimeout(() => { a.remove(); URL.revokeObjectURL(a.href); }, 1000); };
+function renderExport() {
+  const c = expCfg(), scopes = expScopes(), sid = c.scope && scopes.some(s => s.id === c.scope) ? c.scope : (ui.group || scopes[0]?.id), g = groupById(sid);
+  if (!g) { main.innerHTML = `<div class="pad"><div class="card">Сначала создайте группу.</div></div>`; return; }
+  const cat = expCatalog(g), ord = expOrder(cat, c), on = id => c.on[id] ?? cat.find(x => x.id === id)?.def;
+  const save = () => { S().exp = JSON.parse(JSON.stringify(c)); S().ts = now(); changed(); };
+  const pres = S().expPresets || {}, bl = expBlocksCatalog(), anyClass = scopes.some(s => isClass(s.id));
+  const cwT = S().markTypes.filter(t => !t.presence);
+  const ck = (attr, val, label) => `<label class="row" style="margin:5px 0;color:var(--text);font-size:14px;display:flex;gap:6px;align-items:center"><input type="checkbox" ${attr} ${val ? "checked" : ""}> ${label}</label>`;
+  const sel = (id, opts, cur) => `<select id="${id}">${opts.map(([v, l]) => `<option value="${esc(v)}" ${v === cur ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>`;
+  main.innerHTML = `<div class="pad" style="max-width:1600px"><div class="exg"><div>
+    <div class="card"><h3 style="margin-top:0">Таблица</h3>
+      <label>Откуда данные</label>${sel("xs", scopes.map(s => [s.id, s.label]), sid)}
+      <label>Заголовок (пусто — автоматически)</label><input type="text" id="xt" value="${esc(c.title)}" style="width:100%">
+      <label>Строка под заголовком (например, «макс. за РК 12,5»)</label><input type="text" id="xn" value="${esc(c.note)}" style="width:100%">
+      <div class="row" style="margin:8px 0;flex-wrap:wrap"><span class="hint">Вид</span><div class="seg"><button data-th="dark" class="${c.theme !== "light" ? "on" : ""}">Тёмный</button><button data-th="light" class="${c.theme === "light" ? "on" : ""}">Светлый</button></div>
+        <span class="hint">Порядок строк</span>${sel("xso", [["name", "по алфавиту"], ["total", "по сумме баллов"], ["cw", "по работе на уроке"], ["rk", "по баллам за РК"]], c.sort)}</div>
+      ${ck('id="xsh"', c.short, "Фамилия и инициалы вместо полного имени")}${ck('id="xav"', c.avg, "Строка «Среднее» внизу")}</div>
+    <div class="card"><h3 style="margin-top:0">Столбцы</h3><div class="hint">Отметьте нужные и расставьте порядок стрелками. Ученик всегда первый.</div>
+      ${["num", ...ord.filter(i => i !== "num")].map((id, k, arr) => { const x = cat.find(q => q.id === id); return `<div class="row xc" style="margin:4px 0"><label class="grow row" style="color:var(--text);font-size:14px;display:flex;gap:6px;align-items:center;margin:0"><input type="checkbox" data-on="${esc(id)}" ${on(id) ? "checked" : ""}> ${esc(x.label)}</label>${id === "num" ? "" : `<button class="btn flat" data-mv="${esc(id)}:-1" title="Выше">▲</button><button class="btn flat" data-mv="${esc(id)}:1" title="Ниже">▼</button>`}</div>`; }).join("")}
+      <details style="margin-top:8px"><summary><b>Столбцы-уроки: подробно</b></summary>
+        <div class="row" style="margin:6px 0;flex-wrap:wrap"><span class="hint">Заголовок</span>${sel("xlh", [["topic", "тема урока (или «Урок N»)"], ["num", "«Урок N»"], ["date", "только дата"]], c.lh)}</div>
+        ${ck('id="xd"', c.dates, "Дата под заголовком")}${ck('id="xne"', c.noEmpty, "Не показывать уроки, где ни у кого нет отметок")}${ck('id="xpa"', c.past, "Только проведённые (до сегодня)")}
+        <div class="row" style="margin:6px 0;flex-wrap:wrap"><span class="hint">Пустая клетка</span>${sel("xem", [["—", "—"], ["", "ничего"], ["·", "·"], ["0", "0"]], c.empty)}<span class="hint">Был, без баллов</span>${sel("xpr", [["", "как пустая"], ["✓", "✓"]], c.pres)}</div>
+        <div class="row" style="margin:6px 0;flex-wrap:wrap"><span class="hint">Уроки с</span><input type="date" id="xf" value="${c.from}"><span class="hint">по</span><input type="date" id="xto" value="${c.to}"></div>
+        <div class="hint">Суммы в столбцах считаются за весь курс, даже если уроки отфильтрованы.</div>
+        <div class="hint" style="margin-top:6px">Какие отметки показывать в клетках:</div>${cwT.map(t => ck(`data-ty="${esc(t.id)}"`, c.types[t.id] !== false, `${esc(t.short)} — ${esc(t.name)}`)).join("")}</details></div>
+    <div class="card"><h3 style="margin-top:0">Статистика отдельным файлом</h3>
+      <div class="hint">По каким группам:</div>${scopes.map(s => ck(`data-sg="${esc(s.id)}"`, c.sg[s.id] ?? (anyClass ? isClass(s.id) : true), esc(s.label))).join("")}
+      <div class="hint" style="margin-top:6px">Что показать:</div>${bl.map(b => ck(`data-bl="${esc(b.id)}"`, c.blocks[b.id] ?? b.def, esc(b.label))).join("")}
+      <div class="row" style="margin:8px 0"><span class="hint">Сколько мест в рейтингах</span>${sel("xtop", [["3", "3"], ["5", "5"], ["10", "10"]], String(c.top))}</div></div>
+    <div class="card"><h3 style="margin-top:0">Шаблоны настроек</h3>
+      <div class="row" style="flex-wrap:wrap">${sel("xps", [["", "— выбрать —"], ...Object.keys(pres).map(k => [k, k])], "")}<button class="btn flat" id="xpl">Загрузить</button><button class="btn flat" id="xpd">Удалить</button></div>
+      <div class="row" style="margin-top:8px"><input type="text" id="xpn" placeholder="Название шаблона" class="grow"><button class="btn" id="xpsv">Сохранить</button></div>
+      <div class="row" style="margin-top:8px"><button class="btn flat" id="xrs">Сбросить все настройки</button></div></div>
+  </div><div>
+    <div class="card"><div class="row" style="flex-wrap:wrap"><h3 style="margin:0" class="grow">Предпросмотр таблицы</h3><span class="hint">учеников</span>${sel("xnn", [["2", "2"], ["3", "3"], ["5", "5"]], String(c.n))}</div>
+      <iframe id="xp1" style="width:100%;border:1px solid var(--line);border-radius:8px;margin-top:8px;min-height:120px" sandbox="allow-same-origin"></iframe>
+      <div class="row" style="margin-top:8px;flex-wrap:wrap"><button class="btn pri" id="xdl">⬇ Скачать таблицу (HTML)</button><button class="btn flat" id="xcs">CSV для Excel</button><span class="hint" id="xinfo"></span></div></div>
+    <div class="card"><h3 style="margin-top:0">Предпросмотр статистики</h3>
+      <iframe id="xp2" style="width:100%;border:1px solid var(--line);border-radius:8px;min-height:120px" sandbox="allow-same-origin"></iframe>
+      <div class="row" style="margin-top:8px;flex-wrap:wrap"><button class="btn pri" id="xds">⬇ Скачать статистику (HTML)</button><button class="btn flat" id="xct">📋 Копировать текстом</button></div></div>
+  </div></div></div>`;
+  const fit = f => { try { f.style.height = (f.contentDocument.documentElement.scrollHeight + 4) + "px"; } catch (e) {} };
+  const upd = () => {
+    const m = expModel(g, c, c.n), a = main.querySelector("#xp1"), b = main.querySelector("#xp2");
+    a.onload = () => fit(a); a.srcdoc = expTableHtml(m, c.theme, false);
+    b.onload = () => fit(b); b.srcdoc = expStats(c).html;
+    main.querySelector("#xinfo").textContent = `Столбцов: ${m.cols.length}, учеников: ${m.total}`;
+  };
+  const on1 = (sl, ev, fn) => main.querySelectorAll(sl).forEach(el => el[ev] = () => { fn(el); save(); });
+  const full = () => { save(); renderExport(); };
+  main.querySelector("#xs").onchange = e => { c.scope = e.target.value; full(); };
+  main.querySelector("#xt").oninput = e => { c.title = e.target.value; save(); upd(); };
+  main.querySelector("#xn").oninput = e => { c.note = e.target.value; save(); upd(); };
+  main.querySelectorAll("[data-th]").forEach(b => b.onclick = () => { c.theme = b.dataset.th; full(); });
+  const bind = (id, key, conv) => { main.querySelector("#" + id).onchange = e => { c[key] = conv ? conv(e.target) : e.target.value; save(); upd(); }; };
+  bind("xso", "sort"); bind("xsh", "short", e => e.checked); bind("xav", "avg", e => e.checked); bind("xlh", "lh"); bind("xd", "dates", e => e.checked); bind("xne", "noEmpty", e => e.checked); bind("xpa", "past", e => e.checked);
+  bind("xem", "empty"); bind("xpr", "pres"); bind("xf", "from"); bind("xto", "to"); bind("xnn", "n", e => +e.value); bind("xtop", "top", e => +e.value);
+  main.querySelectorAll("[data-on]").forEach(i => i.onchange = () => { c.on[i.dataset.on] = i.checked; save(); upd(); });
+  main.querySelectorAll("[data-mv]").forEach(b => b.onclick = () => { const [id, d] = b.dataset.mv.split(":"), o = expOrder(cat, c).filter(x => x !== "num"), i = o.indexOf(id), j = i + +d; if (j < 0 || j >= o.length) return; [o[i], o[j]] = [o[j], o[i]]; c.ord = o; full(); });
+  main.querySelectorAll("[data-ty]").forEach(i => i.onchange = () => { c.types[i.dataset.ty] = i.checked; save(); upd(); });
+  main.querySelectorAll("[data-sg]").forEach(i => i.onchange = () => { c.sg[i.dataset.sg] = i.checked; save(); upd(); });
+  main.querySelectorAll("[data-bl]").forEach(i => i.onchange = () => { c.blocks[i.dataset.bl] = i.checked; save(); upd(); });
+  main.querySelector("#xdl").onclick = () => { const m = expModel(g, c, 0); expFile(m.title + ".html", "text/html", expTableHtml(m, c.theme, true)); };
+  main.querySelector("#xcs").onclick = () => { const m = expModel(g, c, 0); expFile(m.title + ".csv", "text/csv", expCsv(m)); };
+  main.querySelector("#xds").onclick = () => { const r = expStats(c); expFile(r.title + ".html", "text/html", r.html); };
+  main.querySelector("#xct").onclick = async () => { try { await navigator.clipboard.writeText(expStats(c).text); toast("Скопировано"); } catch (e) { toast("Не удалось скопировать; скачайте HTML"); } };
+  main.querySelector("#xpsv").onclick = () => { const n = main.querySelector("#xpn").value.trim(); if (!n) return toast("Введите название шаблона"); S().expPresets = {...(S().expPresets || {}), [n]: JSON.parse(JSON.stringify({...c, scope: ""}))}; S().ts = now(); changed(); toast("Шаблон сохранён"); renderExport(); };
+  main.querySelector("#xpl").onclick = () => { const k = main.querySelector("#xps").value, p = (S().expPresets || {})[k]; if (!p) return toast("Выберите шаблон"); Object.assign(c, expDef(), p, {scope: c.scope}); full(); };
+  main.querySelector("#xpd").onclick = () => { const k = main.querySelector("#xps").value; if (!k) return; const p = {...(S().expPresets || {})}; delete p[k]; S().expPresets = p; S().ts = now(); changed(); renderExport(); };
+  main.querySelector("#xrs").onclick = () => confirmDlg("Сбросить настройки экспорта?", "Шаблоны останутся.", () => { S().exp = undefined; S().ts = now(); changed(); renderExport(); });
+  upd();
 }
 
 // ---------- Отслеживание списывания: рейтинг доверия + индекс аномалии ----------
