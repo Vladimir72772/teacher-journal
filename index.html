@@ -417,7 +417,12 @@ const typeOf = id => S().markTypes.find(t => t.id === id);
 // Оплата: цена урока = своя цена урока → цена группы → цена по умолчанию; byMe:false — вёл не я
 const groupPrice = gid => S().groupPrices?.[gid] ?? S().lessonPrice ?? 2000;
 const lessonPrice = (g, l) => l.price ?? groupPrice(g.id);
-const byMe = l => l.byMe !== false;
+// Оплата урока: «я» (по умолчанию, поле byMe не задано), «не я» (byMe:false), «непонятно» (byMe:"?" — неизвестно, заплатят ли за это место)
+const payState = l => l.byMe === false ? "no" : l.byMe === "?" ? "unk" : "yes";
+const byMe = l => payState(l) === "yes";
+const setPay = (l, st) => { if (st === "yes") delete l.byMe; else l.byMe = st === "no" ? false : "?"; l.ts = now(); };
+const PAY_OPTS = [["yes", "Провёл я (оплачивается)"], ["unk", "Непонятно, заплатят ли"], ["no", "Вёл не я"]];
+const paySel = (l, id) => `<select id="${id}">${PAY_OPTS.map(([v, t]) => `<option value="${v}" ${payState(l) === v ? "selected" : ""}>${t}</option>`).join("")}</select>`;
 const rub = v => Math.round(v).toLocaleString("ru-RU") + " ₽";
 const cellOf = (g, lid, sid) => (g.marks[lid] || {})[sid];
 function cellMarks(g, lid, sid) { const c = cellOf(g, lid, sid); return c ? c.m : []; }
@@ -1008,7 +1013,7 @@ function renderJournal(g) {
   } else {
     const totals = Object.fromEntries(st.map(s => [s.id, summary(g, s.id)]));
     let html = `<div class="gridwrap" id="gw"><table class="grid"><thead><tr><th class="name">Ученик · баллы</th>`;
-    for (const l of ls) html += `<th data-l="${l.id}" class="${l.date === today ? "today" : l.date > today ? "future" : ""} ${byMe(l) ? "" : "notme"}" title="${l.date === today ? "Сегодня. " : l.date > today ? "Будущий урок. " : ""}${byMe(l) ? "" : "Вёл не я. "}${esc(l.topic)}\nНажмите — меню урока (отметить всех)">${ruDate(l.date, {day: "2-digit", month: "2-digit"})}<small>${esc(l.topic || ruDate(l.date, {weekday: "short"}))}</small></th>`;
+    for (const l of ls) html += `<th data-l="${l.id}" class="${l.date === today ? "today" : l.date > today ? "future" : ""} ${byMe(l) ? "" : "notme"}" title="${l.date === today ? "Сегодня. " : l.date > today ? "Будущий урок. " : ""}${payState(l) === "no" ? "Вёл не я. " : payState(l) === "unk" ? "Непонятно, оплатят ли. " : ""}${esc(l.topic)}\nНажмите — меню урока (отметить всех)">${ruDate(l.date, {day: "2-digit", month: "2-digit"})}<small>${esc(l.topic || ruDate(l.date, {weekday: "short"}))}</small></th>`;
     html += `</tr></thead><tbody>`;
     for (const s of st) {
       const t = totals[s.id];
@@ -1120,7 +1125,7 @@ function lessonMenu(g, lid) {
   const btn = t => `<button class="mk" data-k="${t.id}"><b>${esc(t.short)}</b> ${esc(t.name)}</button>`;
   modal(`<div class="hd"><div class="t"><b>${ruDate(l.date, {day: "numeric", month: "long", weekday: "short"})}</b><span class="hint">${esc(l.topic)}</span></div></div>
     <div class="bd"><button class="btn" id="ed" style="width:100%">Изменить урок (тема, дата, оплата)</button>
-    <label style="margin-top:10px;color:var(--text);font-size:15px"><input type="checkbox" id="me" ${byMe(l) ? "checked" : ""}> Провёл я${moneyHidden() ? "" : " — " + rub(lessonPrice(g, l))}</label>
+    <div style="margin-top:10px">${paySel(l, "me")}${moneyHidden() ? "" : ` <span class="hint">${rub(lessonPrice(g, l))}</span>`}</div>
     ${peer.db ? (() => { const n = st.filter(x => !cellHasAtt(cellMarks(g, lid, x.id)) && peerAtt(g, x.id)?.has(l.date)).length;
       return `<button class="btn" id="fromPeer" style="width:100%;margin-top:10px" ${n ? "" : "disabled"}>Взять посещаемость из журнала коллеги (${n})</button><div class="hint">Только там, где у вас ещё нет отметки о посещении. Ваши отметки не меняются.</div>`; })() : ""}
     ${pres ? `<button class="btn pri" id="allPres" style="width:100%;margin-top:10px" ${noAtt ? "" : "disabled"}>✓ Все остальные присутствовали (${noAtt})</button>
@@ -1135,7 +1140,7 @@ function lessonMenu(g, lid) {
   (m, close) => {
     const done = n => { close(); render(); toast(n ? "Отмечено: " + n + " (отменить — ↶)" : "Все уже отмечены"); };
     m.querySelector("#ed").onclick = () => { close(); lessonDlg(g, lid); };
-    m.querySelector("#me").onchange = e => { if (e.target.checked) delete l.byMe; else l.byMe = false; l.ts = now(); changed(); render(); };
+    m.querySelector("#me").onchange = e => { setPay(l, e.target.value); changed(); render(); };
     const bulk = typeId => {
       const t = typeOf(typeId); let n = 0;
       batch(t.name, () => { for (const s of st) {
@@ -1228,7 +1233,7 @@ function lessonDlg(g, lid) {
     <label>Дата</label><input type="date" id="d" value="${l.date}">
     <label>Тема урока</label><input type="text" id="tp" value="${esc(l.topic)}" placeholder="Например: Квадратные уравнения">
     <label>Заметка (для себя)</label><textarea id="nt" rows="2">${esc(l.note)}</textarea>
-    <div class="row" style="margin-top:12px"><label style="margin:0;color:var(--text);font-size:15px" class="grow"><input type="checkbox" id="me" ${byMe(l) ? "checked" : ""}> Провёл я (оплачивается)</label>
+    <div class="row" style="margin-top:12px"><span class="grow">${paySel(l, "me")}</span>
       ${moneyHidden() ? "" : `<span class="hint">цена</span><input class="num" style="width:90px" inputmode="numeric" id="pr" value="${l.price != null ? fmt(l.price) : ""}" placeholder="${fmt(groupPrice(g.id))}"><span>₽</span>`}</div>
     ${moneyHidden() ? "" : `<div class="hint">Пустая цена — цена группы (${rub(groupPrice(g.id))}, меняется во вкладке «Доход»).</div>`}</div>
     <div class="ft">${lid ? `<button class="btn dang" id="del" style="margin-right:auto">Удалить</button>` : ""}
@@ -1241,7 +1246,7 @@ function lessonDlg(g, lid) {
         note: m.querySelector("#nt").value.trim(), ts: now()});
       const pi = m.querySelector("#pr");
       if (pi) { const pr = num(pi.value); if (pi.value.trim() !== "" && pr != null) x.price = Math.max(0, pr); else delete x.price; }
-      if (m.querySelector("#me").checked) delete x.byMe; else x.byMe = false;
+      setPay(x, m.querySelector("#me").value);
       changed(); close(); render();
     };
     if (lid) m.querySelector("#del").onclick = () => confirmDlg("Удалить урок?", "Урок и все отметки за него исчезнут из журнала.", () => {
@@ -1250,18 +1255,18 @@ function lessonDlg(g, lid) {
 }
 function renderLessons(g) {
   const ls = lessons(g).reverse(), today = todayIso();
-  main.innerHTML = `<div class="pad"><div class="row" style="margin-bottom:10px"><span class="hint grow">Уроков: ${ls.length}, прошло: ${ls.filter(l => l.date <= today).length}, из них провёл я: ${ls.filter(l => l.date <= today && byMe(l)).length}</span>
+  main.innerHTML = `<div class="pad"><div class="row" style="margin-bottom:10px"><span class="hint grow">Уроков: ${ls.length}, прошло: ${ls.filter(l => l.date <= today).length}, из них провёл я: ${ls.filter(l => l.date <= today && byMe(l)).length}${ls.some(l => l.date <= today && payState(l) === "unk") ? `, непонятно: ${ls.filter(l => l.date <= today && payState(l) === "unk").length}` : ""}</span>
     <button class="btn" id="sched">📅 Заполнить по расписанию</button></div>
     ${ls.length ? ls.map(l => `<div class="item ${l.date === today ? "todayi" : ""}" data-l="${l.id}">
       <div class="date" style="${l.date > today ? "color:var(--sub)" : ""}">${ruDate(l.date, {day: "2-digit", month: "2-digit"})}<small>${ruDate(l.date, {weekday: "short"})}</small></div>
       <div class="grow"><b style="${l.topic ? "" : "color:var(--sub)"}">${esc(l.topic || "Тема не указана")}</b>
       ${l.homework ? `<div>Задание: ${esc(l.homework)}</div>` : ""}${l.note ? `<div class="hint"><i>${esc(l.note)}</i></div>` : ""}</div>
-      <button class="pay ${byMe(l) ? "on" : ""}" data-pay="${l.id}" title="Нажмите, чтобы переключить: провёл я / не я">${byMe(l) ? "✓ я" + (moneyHidden() ? "" : " · " + rub(lessonPrice(g, l))) : "✗ не я"}</button></div>`).join("")
+      <button class="pay ${byMe(l) ? "on" : ""}" data-pay="${l.id}" title="Нажмите, чтобы переключить: провёл я / непонятно / не я">${payState(l) === "yes" ? "✓ я" + (moneyHidden() ? "" : " · " + rub(lessonPrice(g, l))) : payState(l) === "unk" ? "? непонятно" + (moneyHidden() ? "" : " · " + rub(lessonPrice(g, l))) : "✗ не я"}</button></div>`).join("")
     : `<div class="empty">Уроков пока нет. Нажмите «＋», чтобы добавить урок с темой и домашним заданием.</div>`}<div style="height:80px"></div></div>
     <button class="fab" id="add">＋</button>`;
   main.querySelectorAll(".item").forEach(e => e.onclick = ev => {
     const pb = ev.target.closest("[data-pay]");
-    if (pb) { const l = g.lessons[pb.dataset.pay]; if (byMe(l)) l.byMe = false; else delete l.byMe; l.ts = now(); changed(); renderLessons(g); return; }
+    if (pb) { const l = g.lessons[pb.dataset.pay]; setPay(l, {yes: "unk", unk: "no", no: "yes"}[payState(l)]); changed(); renderLessons(g); return; }
     lessonDlg(g, e.dataset.l);
   });
   main.querySelector("#add").onclick = () => lessonDlg(g);
@@ -2498,13 +2503,13 @@ function renderIncome() {
   if (moneyHidden()) { ui.tab = "settings"; return render(); }
   const s = S(), today = todayIso(), gs = groups();
   const all = []; // все уроки всех групп
-  for (const g of gs) for (const l of lessons(g)) all.push({g, l, me: byMe(l), price: lessonPrice(g, l), past: l.date <= today, month: l.date.slice(0, 7)});
+  for (const g of gs) for (const l of lessons(g)) all.push({g, l, me: byMe(l), unk: payState(l) === "unk", price: lessonPrice(g, l), past: l.date <= today, month: l.date.slice(0, 7)});
   const months = [...new Set(all.map(x => x.month))].sort().reverse();
   const cur = today.slice(0, 7);
   if (ui.incPeriod == null) ui.incPeriod = months.includes(cur) ? cur : "";
   const per = ui.incPeriod, inP = x => !per || x.month === per;
   const sel = all.filter(inP);
-  const held = sel.filter(x => x.past && x.me), notMe = sel.filter(x => x.past && !x.me), plan = sel.filter(x => !x.past && x.me);
+  const held = sel.filter(x => x.past && x.me), notMe = sel.filter(x => x.past && !x.me && !x.unk), plan = sel.filter(x => !x.past && x.me), unkP = sel.filter(x => x.past && x.unk), unkF = sel.filter(x => !x.past && x.unk);
   const sum = a => a.reduce((t, x) => t + x.price, 0);
   const mName = m => { const t = ruDate(m + "-15", {month: "long", year: "numeric"}).replace(" г.", ""); return t[0].toUpperCase() + t.slice(1); };
   const cell = a => a.length ? `<span style="white-space:nowrap">${a.length} · <b>${rub(sum(a))}</b></span>` : `<span class="hint">—</span>`;
@@ -2513,16 +2518,18 @@ function renderIncome() {
       <select id="per"><option value="">Весь период</option>${months.map(m => `<option value="${m}" ${m === per ? "selected" : ""}>${mName(m)}</option>`).join("")}</select></div>
       <div class="kpis">
         <div class="kpi"><span class="hint">Провёл я</span><b>${held.length}</b><span class="hint">занятий</span></div>
-        <div class="kpi"><span class="hint">Заплатят (примерно)</span><b class="pos">${rub(sum(held))}</b></div>
+        <div class="kpi"><span class="hint">Заплатят (примерно)</span><b class="pos">${rub(sum(held))}</b>${unkP.length ? `<span class="hint">± ${rub(sum(unkP))} (непонятно)</span>` : ""}</div>
+        ${unkP.length || unkF.length ? `<div class="kpi"><span class="hint">Непонятно, заплатят ли</span><b>${unkP.length}${unkF.length ? " + " + unkF.length : ""}</b><span class="hint">${rub(sum(unkP))}${unkF.length ? " прошло, ещё " + rub(sum(unkF)) + " впереди" : ""}</span></div>` : ""}
         <div class="kpi"><span class="hint">Вёл не я</span><b>${notMe.length}</b><span class="hint">не оплачивается</span></div>
         <div class="kpi"><span class="hint">Впереди по плану</span><b>${plan.length}</b><span class="hint">ещё ${rub(sum(plan))}</span></div>
       </div>
-      ${gs.length > 1 ? `<table class="plan" style="margin-top:12px"><thead><tr><th>Группа</th><th>Провёл я</th><th>Не я</th><th>Впереди</th></tr></thead><tbody>
-        ${gs.map(g => { const a = sel.filter(x => x.g === g); return `<tr><td>${esc(g.name)}</td><td>${cell(a.filter(x => x.past && x.me))}</td><td>${a.filter(x => x.past && !x.me).length || ""}</td><td>${cell(a.filter(x => !x.past && x.me))}</td></tr>`; }).join("")}</tbody></table>` : ""}
-      <p class="hint">Считаются уроки из вкладки «Уроки» по дате: прошедшие и сегодняшние — проведённые, будущие — «впереди». Урок, который вёл не я, отмечается в списке уроков кнопкой «✓ я» → «✗ не я» или в меню урока в журнале.</p></div>
+      ${gs.length > 1 ? `<table class="plan" style="margin-top:12px"><thead><tr><th>Группа</th><th>Провёл я</th><th>Непонятно</th><th>Не я</th><th>Впереди</th></tr></thead><tbody>
+        ${gs.map(g => { const a = sel.filter(x => x.g === g); return `<tr><td>${esc(g.name)}</td><td>${cell(a.filter(x => x.past && x.me))}</td><td>${cell(a.filter(x => x.past && x.unk))}</td><td>${a.filter(x => x.past && !x.me && !x.unk).length || ""}</td><td>${cell(a.filter(x => !x.past && x.me))}</td></tr>`; }).join("")}</tbody></table>` : ""}
+      <p class="hint">Считаются уроки из вкладки «Уроки» по дате: прошедшие и сегодняшние — проведённые, будущие — «впереди». Урок, который вёл не я, отмечается в списке уроков кнопкой «✓ я» → «? непонятно» → «✗ не я» или в меню урока в журнале. «Непонятно» — когда неизвестно, заплатят ли за это место: такие занятия в «Заплатят» не входят, а показываются отдельно как «±».</p></div>
     <div class="card"><h3>По месяцам</h3>${months.length ? `<div style="overflow-x:auto"><table class="plan"><thead><tr><th>Месяц</th>${gs.length > 1 ? gs.map(g => `<th>${esc(g.name)}</th>`).join("") : ""}<th>Всего: занятий · сумма</th></tr></thead><tbody>
-      ${months.map(m => { const a = all.filter(x => x.month === m && x.past && x.me); const fut = all.filter(x => x.month === m && !x.past && x.me).length;
-        return `<tr><td>${mName(m)}</td>${gs.length > 1 ? gs.map(g => `<td>${cell(a.filter(x => x.g === g))}</td>`).join("") : ""}<td>${cell(a)}${fut ? ` <span class="hint">+${fut} впереди</span>` : ""}</td></tr>`; }).join("")}
+      ${months.map(m => { const a = all.filter(x => x.month === m && x.past && x.me); const fut = all.filter(x => x.month === m && !x.past && x.me).length, un = all.filter(x => x.month === m && x.unk);
+        const uc = b => { const u = un.filter(x => !b || x.g === b); return u.length ? ` <span class="hint">± ${rub(sum(u))}</span>` : ""; };
+        return `<tr><td>${mName(m)}</td>${gs.length > 1 ? gs.map(g => `<td>${cell(a.filter(x => x.g === g))}${uc(g)}</td>`).join("") : ""}<td>${cell(a)}${uc(null)}${fut ? ` <span class="hint">+${fut} впереди</span>` : ""}</td></tr>`; }).join("")}
       </tbody></table></div>` : `<div class="hint">Уроков пока нет.</div>`}</div>
     <div class="card"><h3>Цена занятия</h3>
       <div class="row"><span class="grow">По умолчанию</span><input class="num" style="width:90px" inputmode="numeric" id="defP" value="${fmt(s.lessonPrice ?? 2000)}"> ₽</div>
