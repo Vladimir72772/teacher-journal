@@ -417,7 +417,20 @@ const lessons = g => Object.values(g.lessons).filter(l => !l.deleted).sort((a, b
 const typeOf = id => S().markTypes.find(t => t.id === id);
 // Оплата: цена урока = своя цена урока → цена группы → цена по умолчанию; byMe:false — вёл не я
 const groupPrice = gid => S().groupPrices?.[gid] ?? S().lessonPrice ?? 2000;
-const lessonPrice = (g, l) => l.price ?? groupPrice(g.id);
+// Индексация: с даты S().index.date цены (кроме явно заданных у урока) растут на процент (число или диапазон «5-10»); повтор — каждый год
+function parsePct(t) {
+  const m = String(t ?? "").replace(/,/g, ".").match(/^\s*(\d+(?:\.\d+)?)\s*%?\s*(?:(?:-|–|—|…|\.\.|до)\s*(\d+(?:\.\d+)?)\s*%?)?\s*$/);
+  if (!m) return null; const a = +m[1], b = m[2] != null ? +m[2] : a; return {lo: Math.min(a, b), hi: Math.max(a, b)};
+}
+function idxFactor(date) {
+  const c = S().index, p = c && c.on !== false && c.date ? parsePct(c.pct) : null;
+  if (!p || date < c.date) return {lo: 1, hi: 1, mid: 1};
+  let n = 1; if (c.repeat) n += (+date.slice(0, 4) - +c.date.slice(0, 4)) - (date.slice(5) < c.date.slice(5) ? 1 : 0);
+  const f = v => Math.pow(1 + v / 100, n); return {lo: f(p.lo), hi: f(p.hi), mid: f((p.lo + p.hi) / 2)};
+}
+const idxInfo = (base, date) => { const f = idxFactor(date); return {mid: Math.round(base * f.mid), lo: base * f.lo, hi: base * f.hi}; };
+const priceInfo = (g, l) => l.price != null ? {mid: l.price, lo: l.price, hi: l.price} : idxInfo(groupPrice(g.id), l.date);
+const lessonPrice = (g, l) => priceInfo(g, l).mid;
 // Оплата урока: «я» (по умолчанию, поле byMe не задано), «не я» (byMe:false), «непонятно» (byMe:"?" — неизвестно, заплатят ли за это место)
 const payState = l => l.byMe === false ? "no" : l.byMe === "?" ? "unk" : "yes";
 const byMe = l => payState(l) === "yes";
@@ -804,6 +817,7 @@ async function decBlob(blob, key) {
 function takeSecret(o) {
   const sec = {lessonPrice: o.settings.lessonPrice, groupPrices: o.settings.groupPrices || {}, lessons: {}};
   delete o.settings.lessonPrice; delete o.settings.groupPrices;
+  if (o.settings.index !== undefined) { sec.index = o.settings.index; delete o.settings.index; }
   if (o.subs && Object.keys(o.subs).length) sec.subs = o.subs; delete o.subs;
   for (const gid of Object.keys(o.groups || {})) for (const [lid, l] of Object.entries(o.groups[gid].lessons || {})) {
     if (l.price !== undefined || l.byMe !== undefined) { (sec.lessons[gid] ||= {})[lid] = {price: l.price, byMe: l.byMe}; delete l.price; delete l.byMe; }
@@ -814,6 +828,7 @@ function putSecret(o, sec) {
   if (sec.lessonPrice != null) o.settings.lessonPrice = sec.lessonPrice;
   o.settings.groupPrices = sec.groupPrices || {};
   if (sec.subs) o.subs = sec.subs;
+  if (sec.index !== undefined) o.settings.index = sec.index;
   for (const gid of Object.keys(sec.lessons || {})) for (const lid of Object.keys(sec.lessons[gid])) {
     const l = o.groups?.[gid]?.lessons?.[lid]; if (!l) continue; const v = sec.lessons[gid][lid];
     if (v.price !== undefined) l.price = v.price; if (v.byMe !== undefined) l.byMe = v.byMe;
@@ -2526,7 +2541,7 @@ function renderIncome() {
   if (moneyHidden()) { ui.tab = "settings"; return render(); }
   const s = S(), today = todayIso(), gs = groups();
   const all = []; // все уроки всех групп
-  for (const g of gs) for (const l of lessons(g)) all.push({g, l, me: byMe(l), unk: payState(l) === "unk", price: lessonPrice(g, l), past: l.date <= today, month: l.date.slice(0, 7)});
+  for (const g of gs) for (const l of lessons(g)) all.push({g, l, me: byMe(l), unk: payState(l) === "unk", ...(({mid, lo, hi}) => ({price: mid, lo, hi}))(priceInfo(g, l)), past: l.date <= today, month: l.date.slice(0, 7)});
   const months = [...new Set(all.map(x => x.month))].sort().reverse();
   const cur = today.slice(0, 7);
   if (ui.incPeriod == null) ui.incPeriod = months.includes(cur) ? cur : "";
@@ -2534,22 +2549,23 @@ function renderIncome() {
   const sel = all.filter(inP);
   const held = sel.filter(x => x.past && x.me), notMe = sel.filter(x => x.past && !x.me && !x.unk), plan = sel.filter(x => !x.past && x.me), unkP = sel.filter(x => x.past && x.unk), unkF = sel.filter(x => !x.past && x.unk);
   const sum = a => a.reduce((t, x) => t + x.price, 0);
-  const subsAll = Object.values(db.subs || {}).filter(x => !x.deleted).map(x => ({...x, price: x.price ?? s.lessonPrice ?? 2000, past: x.date <= today, month: x.date.slice(0, 7)}));
+  const spread = a => { const l = a.reduce((t, x) => t + (x.lo ?? x.price), 0), h = a.reduce((t, x) => t + (x.hi ?? x.price), 0); return h - l >= 1 ? ` <span class="hint" style="white-space:nowrap">(${Math.round(l).toLocaleString("ru-RU")}–${rub(h)})</span>` : ""; };
+  const subsAll = Object.values(db.subs || {}).filter(x => !x.deleted).map(x => ({...x, ...(x.price != null ? {price: x.price, lo: x.price, hi: x.price} : (({mid, lo, hi}) => ({price: mid, lo, hi}))(idxInfo(s.lessonPrice ?? 2000, x.date))), past: x.date <= today, month: x.date.slice(0, 7)}));
   for (const x of subsAll) if (!months.includes(x.month)) months.push(x.month);
   months.sort().reverse();
   const subsSel = subsAll.filter(inP), subP = subsSel.filter(x => x.past), subF = subsSel.filter(x => !x.past);
   const mName = m => { const t = ruDate(m + "-15", {month: "long", year: "numeric"}).replace(" г.", ""); return t[0].toUpperCase() + t.slice(1); };
-  const cell = a => a.length ? `<span style="white-space:nowrap">${a.length} · <b>${rub(sum(a))}</b></span>` : `<span class="hint">—</span>`;
+  const cell = a => a.length ? `<span style="white-space:nowrap">${a.length} · <b>${rub(sum(a))}</b>${spread(a)}</span>` : `<span class="hint">—</span>`;
   main.innerHTML = `<div class="pad">
     <div class="card"><div class="row" style="margin-bottom:10px"><h3 class="grow" style="margin:0">Доход</h3>
       <select id="per"><option value="">Весь период</option>${months.map(m => `<option value="${m}" ${m === per ? "selected" : ""}>${mName(m)}</option>`).join("")}</select></div>
       <div class="kpis">
         <div class="kpi"><span class="hint">Провёл я</span><b>${held.length}</b><span class="hint">занятий</span></div>
-        <div class="kpi"><span class="hint">Заплатят (примерно)</span><b class="pos">${rub(sum(held) + sum(subP))}</b>${subP.length ? `<span class="hint">в том числе замены ${rub(sum(subP))}</span>` : ""}${unkP.length ? `<span class="hint">± ${rub(sum(unkP))} (непонятно)</span>` : ""}</div>
+        <div class="kpi"><span class="hint">Заплатят (примерно)</span><b class="pos">${rub(sum(held) + sum(subP))}</b>${spread([...held, ...subP])}${subP.length ? `<span class="hint">в том числе замены ${rub(sum(subP))}</span>` : ""}${unkP.length ? `<span class="hint">± ${rub(sum(unkP))} (непонятно)</span>` : ""}</div>
         ${unkP.length || unkF.length ? `<div class="kpi"><span class="hint">Непонятно, заплатят ли</span><b>${unkP.length}${unkF.length ? " + " + unkF.length : ""}</b><span class="hint">${rub(sum(unkP))}${unkF.length ? " прошло, ещё " + rub(sum(unkF)) + " впереди" : ""}</span></div>` : ""}
         ${subsAll.length ? `<div class="kpi"><span class="hint">Замены</span><b>${subP.length}</b><span class="hint">${rub(sum(subP))}${subF.length ? ", впереди " + subF.length + " · " + rub(sum(subF)) : ""}</span></div>` : ""}
         <div class="kpi"><span class="hint">Вёл не я</span><b>${notMe.length}</b><span class="hint">не оплачивается</span></div>
-        <div class="kpi"><span class="hint">Впереди по плану</span><b>${plan.length}</b><span class="hint">ещё ${rub(sum(plan))}</span></div>
+        <div class="kpi"><span class="hint">Впереди по плану</span><b>${plan.length}</b><span class="hint">ещё ${rub(sum(plan))}${spread(plan)}</span></div>
       </div>
       ${gs.length > 1 ? `<table class="plan" style="margin-top:12px"><thead><tr><th>Группа</th><th>Провёл я</th><th>Непонятно</th><th>Не я</th><th>Впереди</th></tr></thead><tbody>
         ${gs.map(g => { const a = sel.filter(x => x.g === g); return `<tr><td>${esc(g.name)}</td><td>${cell(a.filter(x => x.past && x.me))}</td><td>${cell(a.filter(x => x.past && x.unk))}</td><td>${a.filter(x => x.past && !x.me && !x.unk).length || ""}</td><td>${cell(a.filter(x => !x.past && x.me))}</td></tr>`; }).join("")}</tbody></table>` : ""}
@@ -2562,7 +2578,13 @@ function renderIncome() {
         const uc = b => { const u = un.filter(x => !b || x.g === b); return u.length ? ` <span class="hint">± ${rub(sum(u))}</span>` : ""; };
         return `<tr><td>${mName(m)}</td>${gs.length > 1 ? gs.map(g => `<td>${cell(a.filter(x => x.g === g))}${uc(g)}</td>`).join("") : ""}${subsAll.length ? `<td>${cell(sm)}</td>` : ""}<td>${cell([...a, ...sm])}${uc(null)}${fut ? ` <span class="hint">+${fut} впереди</span>` : ""}</td></tr>`; }).join("")}
       </tbody></table></div>` : `<div class="hint">Уроков пока нет.</div>`}</div>
-    <div class="card"><h3>Цена занятия</h3>
+    <div class="card"><h3>Индексация цены</h3>
+      <label class="row" style="color:var(--text);font-size:15px;display:flex;flex-wrap:nowrap;gap:6px;align-items:center"><input type="checkbox" id="ixOn" ${s.index?.on !== false && s.index ? "checked" : ""}> Индексировать цену занятия</label>
+      <div class="row" style="margin-top:8px;flex-wrap:wrap"><span class="hint">С даты</span><input type="date" id="ixD" value="${esc(s.index?.date || "2027-01-01")}"><span class="hint">на, %</span><input type="text" id="ixP" style="width:110px" value="${esc(s.index?.pct ?? "")}" placeholder="7 или 5–10"></div>
+      <label class="row" style="color:var(--text);font-size:14px;margin-top:6px;display:flex;flex-wrap:nowrap;gap:6px;align-items:center"><input type="checkbox" id="ixR" ${s.index?.repeat ? "checked" : ""}> Повторять каждый год (каждый год с этой даты ещё раз на тот же процент)</label>
+      ${(() => { const c = s.index, p = c && parsePct(c.pct); if (!c || !p) return `<div class="hint" style="margin-top:6px">Процент не задан: цены не меняются. Введите число (7) или диапазон (5–10).</div>`; const d = c.date || "2027-01-01", f = idxInfo(s.lessonPrice ?? 2000, d), t = x => Math.round(x).toLocaleString("ru-RU");
+        return `<div class="hint" style="margin-top:6px">С ${ruDate(d, {day: "numeric", month: "long", year: "numeric"})}: ${rub(s.lessonPrice ?? 2000)} → ${p.lo === p.hi ? rub(f.mid) : `${t(f.lo)}–${rub(f.hi)} (в среднем ${rub(f.mid)})`}. Сумму по диапазону показываем как среднее, а в скобках границы. Цена, заданная у конкретного урока или замены вручную, не индексируется.</div>`; })()}</div>
+    <div class="card"><h3>Цена занятия (до индексации)</h3>
       <div class="row"><span class="grow">По умолчанию</span><input class="num" style="width:90px" inputmode="numeric" id="defP" value="${fmt(s.lessonPrice ?? 2000)}"> ₽</div>
       ${gs.map(g => `<div class="row" style="margin-top:6px"><span class="grow">${esc(g.name)}</span><input class="num" style="width:90px" inputmode="numeric" data-gp="${g.id}" value="${s.groupPrices?.[g.id] != null ? fmt(s.groupPrices[g.id]) : ""}" placeholder="${fmt(s.lessonPrice ?? 2000)}"> ₽</div>`).join("")}
       <p class="hint">Пустое поле у группы — цена по умолчанию. Цену отдельного урока можно поменять в карточке урока.</p></div>
@@ -2576,6 +2598,13 @@ function renderIncome() {
   if (main.querySelector("#pinLock")) main.querySelector("#pinLock").onclick = () => { incomeUnlocked = true; lockIncome(); };
   if (main.querySelector("#pinRm")) main.querySelector("#pinRm").onclick = () => confirmDlg("Убрать PIN?", "Вкладка «Доход» и цены уроков снова будут видны всем.", () => { delete S().incomePin; S().ts = now(); changed(); render(); });
   main.querySelector("#per").onchange = e => { ui.incPeriod = e.target.value; renderIncome(); };
+  const ixSave = ev => {
+    const pv = main.querySelector("#ixP").value.trim();
+    if (pv && !parsePct(pv)) { toast("Процент: число или диапазон, например 7 или 5–10"); return; }
+    S().index = {on: !S().index && ev.target.id !== "ixOn" ? true : main.querySelector("#ixOn").checked, date: main.querySelector("#ixD").value || "2027-01-01", pct: pv, repeat: main.querySelector("#ixR").checked};
+    S().ts = now(); changed(); renderIncome();
+  };
+  ["#ixOn", "#ixD", "#ixP", "#ixR"].forEach(id => main.querySelector(id).onchange = ixSave);
   main.querySelector("#subAdd").onclick = () => subDlg();
   main.querySelectorAll("[data-sub]").forEach(e => e.onclick = () => subDlg(e.dataset.sub));
   main.querySelector("#defP").onchange = e => { const v = num(e.target.value); if (v != null) { s.lessonPrice = Math.max(0, v); s.ts = now(); changed(); } renderIncome(); };
