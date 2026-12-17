@@ -1274,7 +1274,7 @@ function lessonDlg(g, lid) {
 function renderLessons(g) {
   const ls = lessons(g).reverse(), today = todayIso();
   main.innerHTML = `<div class="pad"><div class="row" style="margin-bottom:10px"><span class="hint grow">Уроков: ${ls.length}, прошло: ${ls.filter(l => l.date <= today).length}, из них провёл я: ${ls.filter(l => l.date <= today && byMe(l)).length}${ls.some(l => l.date <= today && payState(l) === "unk") ? `, непонятно: ${ls.filter(l => l.date <= today && payState(l) === "unk").length}` : ""}</span>
-    <button class="btn" id="sched">📅 Заполнить по расписанию</button></div>
+    <button class="btn" id="brk">🏖 Каникулы</button><button class="btn" id="sched">📅 Заполнить по расписанию</button></div>
     ${ls.length ? ls.map(l => `<div class="item ${l.date === today ? "todayi" : ""}" data-l="${l.id}">
       <div class="date" style="${l.date > today ? "color:var(--sub)" : ""}">${ruDate(l.date, {day: "2-digit", month: "2-digit"})}<small>${ruDate(l.date, {weekday: "short"})}</small></div>
       <div class="grow"><b style="${l.topic ? "" : "color:var(--sub)"}">${esc(l.topic || "Тема не указана")}</b>
@@ -1288,9 +1288,53 @@ function renderLessons(g) {
     lessonDlg(g, e.dataset.l);
   });
   main.querySelector("#add").onclick = () => lessonDlg(g);
+  main.querySelector("#brk").onclick = () => breaksDlg(g);
   main.querySelector("#sched").onclick = () => scheduleDlg(g);
 }
 // Создать уроки на период по дням недели
+// ---------- Каникулы: диапазоны дат без занятий (S().breaks = [{id, from, to, name}]) ----------
+const breaksList = () => (S().breaks || []).filter(b => b.from && b.to).sort((a, b) => a.from < b.from ? -1 : 1);
+const breakAt = d => breaksList().find(b => d >= b.from && d <= b.to);
+const lessonHasMarks = (g, l) => Object.values(g.marks?.[l.id] || {}).some(c => c.m && c.m.length);
+// уроки в каникулах: группируем связанные копии; убираем только те, где ни в одной группе нет отметок
+function breakLessons() {
+  const sets = new Map();
+  for (const g of groups()) for (const l of lessons(g)) if (breakAt(l.date)) { const k = (l.lk || l.id) + "|" + l.date; (sets.get(k) || sets.set(k, []).get(k)).push({g, l}); }
+  const free = [], kept = [];
+  for (const a of sets.values()) (a.some(x => lessonHasMarks(x.g, x.l)) ? kept : free).push(a);
+  return {free, kept};
+}
+function removeBreakLessons() {
+  const {free} = breakLessons(); let n = 0;
+  for (const a of free) for (const x of a) { x.g.lessons[x.l.id] = {...x.l, deleted: true, ts: now()}; n++; }
+  if (n) changed(); return free.length;
+}
+function breaksDlg(g) {
+  const bl = breaksList();
+  modal(`<div class="hd"><div class="t"><b>Каникулы</b></div></div><div class="bd">
+    <div class="hint">Диапазоны дат, когда занятий нет. При заполнении «по расписанию» эти даты пропускаются, а уже созданные уроки без отметок можно убрать одной кнопкой.</div>
+    ${bl.length ? bl.map(b => `<div class="row" style="margin:6px 0"><span class="grow"><b>${ruDate(b.from, {day: "numeric", month: "short"})} — ${ruDate(b.to, {day: "numeric", month: "short", year: "numeric"})}</b>${b.name ? " · " + esc(b.name) : ""}</span><button class="btn flat" data-bd="${b.id}" title="Убрать диапазон">✕</button></div>`).join("") : `<div class="hint" style="margin:8px 0">Диапазонов пока нет.</div>`}
+    <div class="cat">Добавить</div>
+    <div class="row"><div class="grow"><label>С</label><input type="date" id="bf" style="width:100%"></div><div class="grow"><label>По</label><input type="date" id="bt" style="width:100%"></div></div>
+    <label>Название (необязательно)</label><input type="text" id="bn" placeholder="Например: зимние каникулы" style="width:100%">
+    <div class="row" style="margin-top:10px"><button class="btn pri" id="bAdd">＋ Добавить диапазон</button></div>
+    ${bl.length ? (() => { const {free, kept} = breakLessons(); return `<div class="cat">Уроки в каникулах</div><div class="hint">Сейчас в этих датах: ${free.length + kept.length}, из них без отметок: ${free.length}${kept.length ? `, с отметками (останутся): ${kept.length}` : ""}.</div>
+      <button class="btn dang" id="bRm" style="margin-top:6px" ${free.length ? "" : "disabled"}>Убрать уроки в каникулах (${free.length})</button>`; })() : ""}</div>
+    <div class="ft"><button class="btn flat" data-close>Закрыть</button></div>`,
+  (m, close) => {
+    m.querySelector("#bAdd").onclick = () => {
+      const f = m.querySelector("#bf").value, t = m.querySelector("#bt").value || f;
+      if (!f) return toast("Укажите дату начала");
+      if (t < f) return toast("Конец раньше начала");
+      S().breaks = [...(S().breaks || []), {id: uid(), from: f, to: t, name: m.querySelector("#bn").value.trim()}]; S().ts = now(); changed(); close();
+      const {free} = breakLessons();
+      if (free.length) confirmDlg("Убрать уроки в каникулах?", `В этих датах уже есть уроки без отметок: ${free.length}. Убрать их из журнала?`, () => { const n = removeBreakLessons(); render(); toast("Убрано уроков: " + n); });
+      else { render(); toast("Диапазон добавлен"); }
+    };
+    m.querySelectorAll("[data-bd]").forEach(b => b.onclick = () => { S().breaks = (S().breaks || []).filter(x => x.id !== b.dataset.bd); S().ts = now(); changed(); close(); breaksDlg(g); });
+    if (m.querySelector("#bRm")) m.querySelector("#bRm").onclick = () => { const n = removeBreakLessons(); close(); render(); toast("Убрано уроков: " + n + " (отметки не тронуты)"); };
+  });
+}
 function scheduleDlg(g) {
   const days = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"];
   const d = new Date(), end = new Date(d.getFullYear(), d.getMonth() < 8 ? 4 : 11, d.getMonth() < 8 ? 31 : 28);
@@ -1299,7 +1343,7 @@ function scheduleDlg(g) {
     <div class="row"><div class="grow"><label>С</label><input type="date" id="from" value="${todayIso()}" style="width:100%"></div><div class="grow"><label>По</label><input type="date" id="to" value="${iso(end)}" style="width:100%"></div></div>
     <label>Дни недели</label><div>${days.map((n, i) => `<label style="display:inline-block;margin-right:10px;color:var(--text)"><input type="checkbox" data-wd="${(i + 1) % 7}"> ${n}</label>`).join("")}</div>
     <label>Уроков в такой день</label><input class="num" id="per" value="1">
-    <p class="hint" id="info">В дни, где урок уже есть, новый не добавляется. Темы можно вписать потом.</p></div>
+    <p class="hint" id="info">В дни, где урок уже есть, новый не добавляется. Каникулы пропускаются${breaksList().length ? " (" + breaksList().length + " диапазонов)" : " — их можно задать кнопкой «Каникулы» в списке уроков"}. Темы можно вписать потом.</p></div>
     <div class="ft"><button class="btn flat" data-close>Отмена</button><button class="btn pri" id="ok">Создать</button></div>`,
   (m, close) => {
     const list = () => {
@@ -1308,7 +1352,7 @@ function scheduleDlg(g) {
       const have = {}; for (const l of lessons(g)) have[l.date] = (have[l.date] || 0) + 1;
       const out = []; if (!f || !t || !wd.length) return out;
       for (let x = new Date(f + "T12:00:00"); iso(x) <= t && out.length < 400; x.setDate(x.getDate() + 1))
-        if (wd.includes(x.getDay())) for (let k = have[iso(x)] || 0; k < per; k++) out.push(iso(x));
+        if (wd.includes(x.getDay()) && !breakAt(iso(x))) for (let k = have[iso(x)] || 0; k < per; k++) out.push(iso(x));
       return out;
     };
     const upd = () => { const n = list().length; m.querySelector("#ok").textContent = n ? "Создать " + n : "Создать"; m.querySelector("#ok").disabled = !n; };
