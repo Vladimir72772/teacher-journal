@@ -1895,7 +1895,7 @@ function studentSheetDlg(kind, g, w) {
 
 // ---------- Экспорт: настраиваемая таблица для учеников и отдельная статистика ----------
 // Настройки лежат в S().exp (синхронизируются), шаблоны в S().expPresets. Пометок учителя (списывание, зелёные отметки, заметки) в файлах нет.
-const expDef = () => ({scope: "", title: "", note: "", theme: "dark", short: false, sort: "name", avg: false, ord: [], on: {}, lh: "topic", dates: true, types: {}, empty: "—", pres: "", noEmpty: true, past: true, from: "", to: "", n: 3, sg: {}, blocks: {}, top: 5});
+const expDef = () => ({scope: "", title: "", note: "", theme: "dark", short: false, sort: "name", avg: false, ord: [], on: {}, lh: "topic", dates: true, orient: "auto", types: {}, empty: "—", pres: "", noEmpty: true, past: true, from: "", to: "", n: 3, sg: {}, blocks: {}, top: 5});
 const expCfg = () => ({...expDef(), ...JSON.parse(JSON.stringify(S().exp || {}))});
 function expScopes() {
   const gs = groups(), links = [...new Set(gs.map(g => g.link).filter(Boolean))];
@@ -2034,6 +2034,18 @@ function expStats(c) {
     ...secs.flatMap(s => [...(secs.length > 1 ? ["", "== " + s.label + " =="] : []), ...s.blocks.flatMap(b => ["", b.title, ...b.rows.map((r, i) => `${i + 1}. ${r.n} — ${r.t}`), ...(b.note ? [b.note] : [])])])].join("\n");
   return {html, text, title};
 }
+// PDF: печатаем готовую страницу из скрытого окна; в диалоге печати выбираем «Сохранить как PDF». Ширина подгоняется под лист A4.
+function expPrintDoc(html, orient) {
+  const css = `@page{size:A4 ${orient};margin:8mm}@media print{body{padding:0!important;background:#fff!important}.w{overflow:visible!important}th,td.nm,th.nm{position:static!important}thead{display:table-header-group}tr{page-break-inside:avoid}}`;
+  const fit = `<script>(function(){var land=${orient === "landscape"},avail=(land?281:194)/25.4*96;function f(){var t=document.querySelector(".w table")||document.querySelector(".st");var w=t?t.scrollWidth:0;if(w>avail)document.body.style.zoom=avail/w;}f();addEventListener("beforeprint",f);})();<\/script>`;
+  return html.replace("</style>", css + "</style>").replace("</body>", fit + "</body>");
+}
+function expPrint(html, orient) {
+  const fr = document.createElement("iframe");
+  fr.style.cssText = `position:fixed;left:-99999px;top:0;width:${orient === "landscape" ? 1100 : 780}px;height:800px;border:0`;
+  fr.onload = () => { try { fr.contentWindow.focus(); fr.contentWindow.print(); } catch (e) { toast("Не удалось открыть печать: скачайте HTML и распечатайте из браузера"); } setTimeout(() => fr.remove(), 120000); };
+  document.body.appendChild(fr); fr.srcdoc = expPrintDoc(html, orient);
+}
 const expFile = (name, mime, data) => { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([data], {type: mime})); a.download = name.replace(/[\\/:*?"<>|]/g, "_"); a.style.display = "none"; document.body.appendChild(a); a.click(); setTimeout(() => { a.remove(); URL.revokeObjectURL(a.href); }, 1000); };
 function renderExport() {
   const c = expCfg(), scopes = expScopes(), sid = c.scope && scopes.some(s => s.id === c.scope) ? c.scope : (ui.group || scopes[0]?.id), g = groupById(sid);
@@ -2071,10 +2083,10 @@ function renderExport() {
   </div><div>
     <div class="card"><div class="row" style="flex-wrap:wrap"><h3 style="margin:0" class="grow">Предпросмотр таблицы</h3><span class="hint">учеников</span>${sel("xnn", [["2", "2"], ["3", "3"], ["5", "5"]], String(c.n))}</div>
       <iframe id="xp1" style="width:100%;border:1px solid var(--line);border-radius:8px;margin-top:8px;min-height:120px" sandbox="allow-same-origin"></iframe>
-      <div class="row" style="margin-top:8px;flex-wrap:wrap"><button class="btn pri" id="xdl">⬇ Скачать таблицу (HTML)</button><button class="btn flat" id="xcs">CSV для Excel</button><span class="hint" id="xinfo"></span></div></div>
+      <div class="row" style="margin-top:8px;flex-wrap:wrap"><button class="btn pri" id="xdl">⬇ Скачать таблицу (HTML)</button><button class="btn" id="xpdf">📄 PDF</button><select id="xor" title="Ориентация листа">${[["auto", "лист: авто"], ["landscape", "альбомный"], ["portrait", "книжный"]].map(([v, t]) => `<option value="${v}" ${(c.orient || "auto") === v ? "selected" : ""}>${t}</option>`).join("")}</select><button class="btn flat" id="xcs">CSV для Excel</button><span class="hint" id="xinfo"></span></div></div>
     <div class="card"><h3 style="margin-top:0">Предпросмотр статистики</h3>
       <iframe id="xp2" style="width:100%;border:1px solid var(--line);border-radius:8px;min-height:120px" sandbox="allow-same-origin"></iframe>
-      <div class="row" style="margin-top:8px;flex-wrap:wrap"><button class="btn pri" id="xds">⬇ Скачать статистику (HTML)</button><button class="btn flat" id="xct">📋 Копировать текстом</button></div></div>
+      <div class="row" style="margin-top:8px;flex-wrap:wrap"><button class="btn pri" id="xds">⬇ Скачать статистику (HTML)</button><button class="btn" id="xdsp">📄 PDF</button><button class="btn flat" id="xct">📋 Копировать текстом</button></div></div>
   </div></div></div>`;
   const fit = f => { try { f.style.height = (f.contentDocument.documentElement.scrollHeight + 4) + "px"; } catch (e) {} };
   const upd = () => {
@@ -2097,6 +2109,9 @@ function renderExport() {
   main.querySelectorAll("[data-sg]").forEach(i => i.onchange = () => { c.sg[i.dataset.sg] = i.checked; save(); upd(); });
   main.querySelectorAll("[data-bl]").forEach(i => i.onchange = () => { c.blocks[i.dataset.bl] = i.checked; save(); upd(); });
   main.querySelector("#xdl").onclick = () => { const m = expModel(g, c, 0); expFile(m.title + ".html", "text/html", expTableHtml(m, c.theme, true)); };
+  main.querySelector("#xor").onchange = e => { c.orient = e.target.value; save(); };
+  main.querySelector("#xpdf").onclick = () => { const m = expModel(g, c, 0); expPrint(expTableHtml(m, c.theme, true), c.orient === "portrait" || (c.orient !== "landscape" && m.cols.length <= 7) ? "portrait" : "landscape"); };
+  main.querySelector("#xdsp").onclick = () => expPrint(expStats(c).html, "portrait");
   main.querySelector("#xcs").onclick = () => { const m = expModel(g, c, 0); expFile(m.title + ".csv", "text/csv", expCsv(m)); };
   main.querySelector("#xds").onclick = () => { const r = expStats(c); expFile(r.title + ".html", "text/html", r.html); };
   main.querySelector("#xct").onclick = async () => { try { await navigator.clipboard.writeText(expStats(c).text); toast("Скопировано"); } catch (e) { toast("Не удалось скопировать; скачайте HTML"); } };
