@@ -2074,6 +2074,7 @@ function renderExport() {
         <div class="row" style="margin:6px 0;flex-wrap:wrap"><span class="hint">Уроки с</span><input type="date" id="xf" value="${c.from}"><span class="hint">по</span><input type="date" id="xto" value="${c.to}"></div>
         <div class="hint">Суммы в столбцах считаются за весь курс, даже если уроки отфильтрованы.</div>
         <div class="hint" style="margin-top:6px">Какие отметки показывать в клетках:</div>${cwT.map(t => ck(`data-ty="${esc(t.id)}"`, c.types[t.id] !== false, `${esc(t.short)} — ${esc(t.name)}`)).join("")}</details></div>
+    <div class="card"><h3 style="margin-top:0">Оценки (прогноз)</h3><div class="hint">Столбцы «Прогноз оценки» и «Прогноз: показатель» отмечаются в списке столбцов выше. Здесь выбирается, как считается прогноз.</div><div id="fcPanel" style="margin-top:6px">${forecastPanelHtml(g)}</div></div>
     <div class="card"><h3 style="margin-top:0">Статистика отдельным файлом</h3>
       <div class="hint">По каким группам:</div>${scopes.map(s => ck(`data-sg="${esc(s.id)}"`, c.sg[s.id] ?? (anyClass ? isClass(s.id) : true), esc(s.label))).join("")}
       <div class="hint" style="margin-top:6px">Что показать:</div>${bl.map(b => ck(`data-bl="${esc(b.id)}"`, c.blocks[b.id] ?? b.def, esc(b.label))).join("")}
@@ -2121,6 +2122,7 @@ function renderExport() {
   main.querySelector("#xpl").onclick = () => { const k = main.querySelector("#xps").value, p = (S().expPresets || {})[k]; if (!p) return toast("Выберите шаблон"); Object.assign(c, expDef(), p, {scope: c.scope}); full(); };
   main.querySelector("#xpd").onclick = () => { const k = main.querySelector("#xps").value; if (!k) return; const p = {...(S().expPresets || {})}; delete p[k]; S().expPresets = p; S().ts = now(); changed(); renderExport(); };
   main.querySelector("#xrs").onclick = () => confirmDlg("Сбросить настройки экспорта?", "Шаблоны останутся.", () => { S().exp = undefined; S().ts = now(); changed(); renderExport(); });
+  forecastPanelWire(main.querySelector("#fcPanel"), g, upd);
   upd();
 }
 
@@ -2409,33 +2411,54 @@ function forecastOf(total, fb) {
 const forecastHint = (fb, c = forecastCfg()) => c.mode === "rank" ? "Место в рейтинге: «5» — верхние " + c.rank.p5 + "% класса, «4» — следующие " + c.rank.p4 + "%, «3» — следующие " + c.rank.p3 + "%, остальные «2»"
   : c.mode === "range" ? `Лучший (${fb.who || "—"}, ${fmt(Math.round(fb.best * 10) / 10)}) = 5,0, худший (${fb.worst || "—"}, ${fmt(Math.round(fb.min * 10) / 10)}) = 2,0; «3» от ${c.range.t3}% диапазона, «4» от ${c.range.t4}%, «5» от ${c.range.t5}%`
   : `Лучший балл ${fmt(Math.round(fb.best * 10) / 10)} (${fb.who || "—"}) = 100%; «3» от ${c.best.t3}%, «4» от ${c.best.t4}%, «5» от ${c.best.t5}%`;
-function forecastDlg(g, fb) {
-  const c = forecastCfg(), inp = (id, v) => `<input class="num" style="width:64px" inputmode="decimal" id="${id}" value="${v}">`;
-  modal(`<div class="hd"><div class="t"><b>Прогноз оценки</b></div></div><div class="bd">
-    <label>Способ</label><select id="fcm"><option value="range" ${c.mode === "range" ? "selected" : ""}>Лучший 5, худший 2, остальные между ними</option><option value="rank" ${c.mode === "rank" ? "selected" : ""}>По месту в рейтинге (доли класса)</option><option value="best" ${c.mode === "best" ? "selected" : ""}>Процент от лучшего балла</option></select>
-    <div id="fcR" style="margin-top:10px"><div class="hint">Ученик ставится на шкалу между худшим и лучшим результатом (0% — худший, 100% — лучший). Подходит, когда баллов ещё мало. Пороги в процентах диапазона:</div>
-      <div class="row" style="margin:8px 0;flex-wrap:wrap"><span class="hint">«3» от</span>${inp("r3", c.range.t3)}%<span class="hint">«4» от</span>${inp("r4", c.range.t4)}%<span class="hint">«5» от</span>${inp("r5", c.range.t5)}%</div>
-      <div class="hint">По умолчанию 17 / 50 / 83: это обычное округление 2 + 3 × доля диапазона до целого.</div></div>
-    <div id="fcK" style="margin-top:10px"><div class="hint">Оценка зависит только от места среди одноклассников, не от самих баллов: один выдающийся ученик не «обнуляет» остальных. Доли класса:</div>
-      <div class="row" style="margin:8px 0;flex-wrap:wrap"><span class="hint">«5» верхним</span>${inp("k5", c.rank.p5)}%<span class="hint">«4» следующим</span>${inp("k4", c.rank.p4)}%<span class="hint">«3» следующим</span>${inp("k3", c.rank.p3)}%</div>
-      <div class="hint">Остальные получают «2». Ученик с нулевым результатом всегда «2».</div></div>
-    <div id="fcB" style="margin-top:10px"><div class="hint">Лучший результат принимается за 100%, остальные получают процент от него. Пороги:</div>
-      <div class="row" style="margin:8px 0;flex-wrap:wrap"><span class="hint">«3» от</span>${inp("b3", c.best.t3)}%<span class="hint">«4» от</span>${inp("b4", c.best.t4)}%<span class="hint">«5» от</span>${inp("b5", c.best.t5)}%</div></div>
-    <label style="margin-top:6px">Кого сравнивать</label><select id="fcs"><option value="class" ${c.scope !== "group" ? "selected" : ""}>весь класс (обе группы)</option><option value="group" ${c.scope === "group" ? "selected" : ""}>только эту группу</option></select>
-    <div class="hint" style="margin-top:8px">Прогноз не меняет настоящие оценки и шкалу.</div></div>
-    <div class="ft"><button class="btn flat" id="fcr" style="margin-right:auto">По умолчанию</button><button class="btn flat" data-close>Отмена</button><button class="btn pri" id="fcok">Сохранить</button></div>`,
-  (m, close) => {
-    const show = () => { const v = m.querySelector("#fcm").value; m.querySelector("#fcR").style.display = v === "range" ? "" : "none"; m.querySelector("#fcK").style.display = v === "rank" ? "" : "none"; m.querySelector("#fcB").style.display = v === "best" ? "" : "none"; };
-    m.querySelector("#fcm").onchange = show; show();
-    m.querySelector("#fcr").onclick = () => { S().forecast = undefined; S().ts = now(); changed(); close(); renderSummary(g); };
-    m.querySelector("#fcok").onclick = () => {
-      const n = id => num(m.querySelector("#" + id).value), ok3 = (a, b, d) => [a, b, d].every(v => v != null && v >= 0 && v <= 200) && a <= b && b <= d;
-      const r = [n("r3"), n("r4"), n("r5")], b = [n("b3"), n("b4"), n("b5")], k = [n("k5"), n("k4"), n("k3")];
-      if (!ok3(...r) || !ok3(...b)) return toast("Пороги: числа по возрастанию, например 17, 50, 83");
-      if (k.some(v => v == null || v < 0) || k[0] + k[1] + k[2] > 100) return toast("Доли класса: числа, в сумме не больше 100");
-      S().forecast = {mode: m.querySelector("#fcm").value, scope: m.querySelector("#fcs").value, range: {t3: r[0], t4: r[1], t5: r[2]}, best: {t3: b[0], t4: b[1], t5: b[2]}, rank: {p5: k[0], p4: k[1], p3: k[2]}}; S().ts = now(); changed(); close(); renderSummary(g);
-    };
-  });
+// Панель настроек прогноза: одна и та же в окне «Прогноз», во вкладке «Экспорт» и в «Настройках». Сохраняется сразу, внизу пояснение с реальными баллами.
+function forecastExplain(c, fb) {
+  const r1 = v => fmt(Math.round(v * 10) / 10), span = fb.best - fb.min, dist = {5: 0, 4: 0, 3: 0, 2: 0};
+  for (const t of fb.all) dist[forecastOf(t, fb).grade]++;
+  const dl = `Сейчас получилось: «5» — ${dist[5]}, «4» — ${dist[4]}, «3» — ${dist[3]}, «2» — ${dist[2]} (учеников в сравнении: ${fb.n}).`;
+  if (!fb.n) return "Пока нет учеников для сравнения.";
+  if (c.mode === "range") {
+    const at = t => r1(fb.min + t / 100 * span);
+    return `<b>Как считается.</b> Берём лучшую сумму баллов (${esc(fb.who || "—")}: ${r1(fb.best)}) и худшую (${esc(fb.worst || "—")}: ${r1(fb.min)}). Лучший получает 5,0, худший 2,0, остальные пропорционально: оценка = 2 + 3 × (свои баллы − худшие) / (лучшие − худшие). В итоговую оценку она округляется по порогам: «3» от ${at(c.range.t3)} б., «4» от ${at(c.range.t4)} б., «5» от ${at(c.range.t5)} б.<br>${dl}`;
+  }
+  if (c.mode === "rank") {
+    const k = p => Math.round(fb.n * p / 100);
+    return `<b>Как считается.</b> Все ученики выстраиваются по сумме баллов. Верхние ${c.rank.p5}% (примерно ${k(c.rank.p5)} чел.) получают 5, следующие ${c.rank.p4}% (≈${k(c.rank.p4)}) получают 4, следующие ${c.rank.p3}% (≈${k(c.rank.p3)}) получают 3, остальные 2. Ученик с нулём баллов всегда «2». Одинаковые суммы делят место.<br>${dl}`;
+  }
+  const at = t => r1(t / 100 * fb.best);
+  return `<b>Как считается.</b> Лучшая сумма баллов (${esc(fb.who || "—")}: ${r1(fb.best)}) — это 100%. У остальных считается процент от неё. «3» от ${c.best.t3}% (${at(c.best.t3)} б.), «4» от ${c.best.t4}% (${at(c.best.t4)} б.), «5» от ${c.best.t5}% (${at(c.best.t5)} б.). В начале курса сильно занижает оценки.<br>${dl}`;
+}
+function forecastPanelHtml(g) {
+  if (!g) return `<div class="hint">Выберите группу или класс, чтобы настроить прогноз.</div>`;
+  const c = forecastCfg(), fb = forecastBest(g), inp = (k, v) => `<input class="num" style="width:64px" inputmode="decimal" data-fc="${k}" value="${v}">`;
+  const row = (arr) => `<div class="row" style="margin:8px 0;flex-wrap:wrap">${arr.map(([l, k, v]) => `<span class="hint">${l}</span>${inp(k, v)}%`).join("")}</div>`;
+  return `<label>Способ</label><select data-fc="mode"><option value="range" ${c.mode === "range" ? "selected" : ""}>Лучший 5, худший 2, остальные между ними</option><option value="rank" ${c.mode === "rank" ? "selected" : ""}>По месту в рейтинге (доли класса)</option><option value="best" ${c.mode === "best" ? "selected" : ""}>Процент от лучшего балла</option></select>
+    ${c.mode === "range" ? `<div class="hint" style="margin-top:8px">Пороги в процентах диапазона между худшим и лучшим (по умолчанию 17 / 50 / 83 — обычное округление):</div>${row([["«3» от", "r3", c.range.t3], ["«4» от", "r4", c.range.t4], ["«5» от", "r5", c.range.t5]])}` : ""}
+    ${c.mode === "rank" ? `<div class="hint" style="margin-top:8px">Какая доля класса получает какую оценку (в сумме не больше 100):</div>${row([["«5» верхним", "k5", c.rank.p5], ["«4» следующим", "k4", c.rank.p4], ["«3» следующим", "k3", c.rank.p3]])}` : ""}
+    ${c.mode === "best" ? `<div class="hint" style="margin-top:8px">Пороги в процентах от лучшего балла:</div>${row([["«3» от", "b3", c.best.t3], ["«4» от", "b4", c.best.t4], ["«5» от", "b5", c.best.t5]])}` : ""}
+    <label style="margin-top:6px">Кого сравнивать</label><select data-fc="scope"><option value="class" ${c.scope !== "group" ? "selected" : ""}>весь класс (обе группы)</option><option value="group" ${c.scope === "group" ? "selected" : ""}>только эту группу</option></select>
+    <div class="hint" style="margin-top:10px;line-height:1.5;color:var(--text)">${forecastExplain(c, fb)}</div>
+    <div class="row" style="margin-top:8px"><button class="btn flat" data-fc-reset>По умолчанию</button><span class="hint">Прогноз не меняет настоящие оценки. Изменения сохраняются сразу.</span></div>`;
+}
+function forecastPanelWire(box, g, after) {
+  if (!g) return;
+  const redraw = () => { box.innerHTML = forecastPanelHtml(g); forecastPanelWire(box, g, after); if (after) after(); };
+  const q = k => box.querySelector(`[data-fc="${k}"]`), v = k => q(k) ? num(q(k).value) : null;
+  const save = () => {
+    const c = forecastCfg(), mode = q("mode").value;
+    const n = {mode, scope: q("scope").value, range: {...c.range}, best: {...c.best}, rank: {...c.rank}};
+    if (mode !== c.mode) { S().forecast = n; S().ts = now(); changed(); return redraw(); }
+    if (mode === "range") { const r = [v("r3"), v("r4"), v("r5")]; if (!(r.every(x => x != null && x >= 0 && x <= 100) && r[0] <= r[1] && r[1] <= r[2])) return toast("Пороги: числа от 0 до 100 по возрастанию, например 17, 50, 83"), redraw(); n.range = {t3: r[0], t4: r[1], t5: r[2]}; }
+    if (mode === "best") { const r = [v("b3"), v("b4"), v("b5")]; if (!(r.every(x => x != null && x >= 0 && x <= 200) && r[0] <= r[1] && r[1] <= r[2])) return toast("Пороги: числа по возрастанию, например 60, 71, 85"), redraw(); n.best = {t3: r[0], t4: r[1], t5: r[2]}; }
+    if (mode === "rank") { const k = [v("k5"), v("k4"), v("k3")]; if (k.some(x => x == null || x < 0) || k[0] + k[1] + k[2] > 100) return toast("Доли класса: числа, в сумме не больше 100"), redraw(); n.rank = {p5: k[0], p4: k[1], p3: k[2]}; }
+    S().forecast = n; S().ts = now(); changed(); redraw();
+  };
+  box.querySelectorAll("[data-fc]").forEach(el => el.onchange = save);
+  box.querySelector("[data-fc-reset]").onclick = () => { S().forecast = undefined; S().ts = now(); changed(); redraw(); };
+}
+function forecastDlg(g) {
+  modal(`<div class="hd"><div class="t"><b>Прогноз оценки</b></div></div><div class="bd"><div id="fcPanel">${forecastPanelHtml(g)}</div></div><div class="ft"><button class="btn pri" data-close>Готово</button></div>`,
+  (m, close) => { forecastPanelWire(m.querySelector("#fcPanel"), g); m.querySelectorAll("[data-close]").forEach(b => b.addEventListener("click", () => renderSummary(g))); });
 }
 function renderSummary(g) {
   const s = S(), ac = attCat(), sort = ui.sumSort, det = ui.sumDetail;
@@ -2538,7 +2561,7 @@ function renderSummary(g) {
   main.querySelectorAll("td[data-s]").forEach(td => td.onclick = () => studentCard(g, td.dataset.s));
   main.querySelectorAll("td[data-l]").forEach(td => td.onclick = () => markDlg(g, td.dataset.sid, td.dataset.l));
   main.querySelectorAll("td[data-w]").forEach(td => td.onclick = () => { ui.work = td.dataset.w; ui.workView = "scores"; ui.tab = "works"; render(); });
-  main.querySelector("#fcb").onclick = () => forecastDlg(g, fb);
+  main.querySelector("#fcb").onclick = () => forecastDlg(g);
   main.querySelector("#csv").onclick = () => exportCsv(g);
   main.querySelector("#stu").onclick = () => studentSheetDlg("summary", g);
 }
@@ -2786,6 +2809,7 @@ function renderSettings() {
       <p class="hint">Если другой преподаватель ведёт журнал в этом же репозитории, укажите его файл. Журнал читается только для просмотра: в вашем журнале видно, кто был отмечен отсутствующим у коллеги, есть кнопка «Взять посещаемость из журнала коллеги» (она заполняет только пустые клетки, ваши отметки не трогает) и столбец «Пропуски оба журнала» в итогах. Ученики сопоставляются по коду, а если его нет — по ФИО.</p>
       <div class="row"><input type="text" id="peerPath" placeholder="например: physics.json" value="${esc(gh.peer || "")}" style="width:220px"><button class="btn pri" id="peerSave">Сохранить</button></div>
       ${gh.peer ? `<p class="hint">${peer.err ? `<b style="color:var(--neg)">${esc(peer.err)}</b>` : peer.db ? `Подключено: ${esc(gh.peer)}${peer.at ? ", обновлено " + peer.at.toLocaleTimeString("ru-RU") : ""}` : "Загружаю…"}</p>` : ""}</div>` : ""}
+    <div class="card"><h3>🎯 Прогноз оценки</h3><p class="hint">Как ставится прогнозная оценка относительно одноклассников. Этот же блок есть во вкладке «Экспорт».</p><div id="fcPanel">${forecastPanelHtml(G())}</div></div>
     <div class="card"><h3>🕵 Отслеживание списывания</h3><p class="hint">Рейтинг доверия учеников, поиск аномалий: хороший результат РК при слабой работе на уроках, резкие скачки между РК, странные наборы решённых заданий, очень похожие работы. Видно только вам.</p><button class="btn pri" id="anomOpen">Открыть</button></div>
     <div class="card"><h3>Оформление</h3><div class="seg" id="theme">${[["", "Как в системе"], ["light", "Светлая"], ["dark", "Тёмная"]].map(([v, n]) => `<button data-th="${v}" class="${th === v ? "on" : ""}">${n}</button>`).join("")}</div></div>
     ${groups().length > 1 ? `<div class="card"><h3>Параллельные группы</h3>
@@ -2847,6 +2871,7 @@ function renderSettings() {
     if (ghState.err || !ghState.last) { const err = ghState.err || "Нет связи с GitHub"; gh = null; ghState.err = ""; renderSettings(); toast(err); return; }
     ghSave(); toast("Подключено. Данные этого устройства объединены с репозиторием."); render();
   };
+  if ($("#fcPanel")) forecastPanelWire($("#fcPanel"), G());
   if ($("#anomOpen")) $("#anomOpen").onclick = () => { if (!G()) return toast("Сначала выберите группу или класс"); ui.tab = "anomaly"; render(); };
   if ($("#encOn")) $("#encOn").onclick = async () => {
     const a = $("#ep1").value, b2 = $("#ep2").value;
