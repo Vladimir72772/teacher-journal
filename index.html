@@ -1908,7 +1908,7 @@ function expCatalog(g) {
   c.push(["lessons", "Уроки по дням: отметки в клетках", true], ["att", "Посещено (из проведённых уроков)", false], ["attp", "Посещаемость, %", false],
     ["absu", "Пропуски без уважительной (Н)", false], ["abse", "Пропуски по уважительной (УП)", false], ["cw", "Работа на уроке, баллы" + (cap ? ` (до ${fmt(cap)})` : ""), true]);
   for (const t of cwT) c.push(["cnt:" + t.id, `«${t.short}» ${t.name}: сколько раз`, false], ["pts:" + t.id, `«${t.short}» ${t.name}: баллы`, false]);
-  c.push(["rk", "РК: баллы одним столбцом", true], ["rkeach", "Каждая РК отдельно: баллы", false], ["rkpct", "РК: средний процент", false], ["total", "Всего баллов", true], ["grade", "Оценка", false], ["fc", "Прогноз оценки (от лучшего балла в классе)", false], ["fcp", "Прогноз: % от лучшего", false], ["place", "Место по сумме баллов", false]);
+  c.push(["rk", "РК: баллы одним столбцом", true], ["rkeach", "Каждая РК отдельно: баллы", false], ["rkpct", "РК: средний процент", false], ["total", "Всего баллов", true], ["grade", "Оценка", false], ["fc", "Прогноз оценки (относительно класса)", false], ["fcp", "Прогноз: показатель (балл 2–5, процент или место)", false], ["place", "Место по сумме баллов", false]);
   return c.map(([id, label, def]) => ({id, label, def}));
 }
 const expOrder = (cat, c) => { const ids = cat.map(x => x.id), o = (c.ord || []).filter(i => ids.includes(i)); for (const i of ids) if (!o.includes(i)) o.push(i); return o; };
@@ -1961,7 +1961,7 @@ function expModel(g, c, limit) {
     else if (id === "total") cols.push({k: id, h: "Всего", cls: "b", get: x => ({t: fmt(r1(x.r.total)), v: x.r.total})});
     else if (id === "grade") cols.push({k: id, h: "Оценка", get: x => ({t: x.r.grade || ""})});
     else if (id === "fc") cols.push({k: id, h: "Прогноз", s: "оценки", get: x => ({t: forecastOf(x.r.total, fb).grade})});
-    else if (id === "fcp") cols.push({k: id, h: "Прогноз", s: "% от лучшего", get: x => { const p = forecastOf(x.r.total, fb).pct; return {t: Math.round(p) + "%", v: p}; }});
+    else if (id === "fcp") cols.push({k: id, h: "Прогноз", s: forecastCfg().mode === "rank" ? "место в классе" : forecastCfg().mode === "range" ? "балл 2–5" : "% от лучшего", get: x => { const f = forecastOf(x.r.total, fb); return {t: f.txt, v: f.pct}; }});
     else if (id === "place") cols.push({k: id, h: "Место", get: x => ({t: String(x.place), v: x.place})});
   }
   const sk = {total: "total", cw: "cw", rk: "rk"}[c.sort];
@@ -2383,32 +2383,57 @@ function renderAnomaly(g) {
 // ---------- Итоги ----------
 const attCat = () => (S().markTypes.find(t => t.presence) || S().markTypes.find(t => t.absence) || {}).category || "attendance";
 // ---------- Прогноз оценки: лучший балл по классу (связанным группам) = 100%, остальные в процентах от него ----------
-const FORECAST_DEF = {t3: 60, t4: 71, t5: 85, scope: "class"};
-const forecastCfg = () => ({...FORECAST_DEF, ...(S().forecast || {})});
+const FORECAST_DEF = {mode: "range", scope: "class", best: {t3: 60, t4: 71, t5: 85}, range: {t3: 17, t4: 50, t5: 83}, rank: {p5: 20, p4: 35, p3: 35}};
+const forecastCfg = () => { const f = S().forecast || {}; return {mode: f.mode || FORECAST_DEF.mode, scope: f.scope || "class", best: {...FORECAST_DEF.best, ...(f.best || (f.t3 != null ? {t3: f.t3, t4: f.t4, t5: f.t5} : {}))}, range: {...FORECAST_DEF.range, ...(f.range || {})}, rank: {...FORECAST_DEF.rank, ...(f.rank || {})}}; };
+// «Режимы»: best — процент от лучшего; range — лучший = 5, худший = 2, остальные пропорционально; rank — по месту в рейтинге (доли класса)
 function forecastBest(g) {
   const c = forecastCfg(), gs = c.scope === "group" ? (g.virtual ? g.parts() : [g]) : (g.virtual ? g.parts() : linkSet(g));
-  let best = 0, who = "";
-  for (const x of gs) for (const st of students(x)) { const t = summary(x, st.id).total; if (t > best) { best = t; who = st.name; } }
-  return {best, who, n: gs.length};
+  let best = 0, who = "", min = Infinity, worst = ""; const all = [];
+  for (const x of gs) for (const st of students(x)) { const t = summary(x, st.id).total; all.push(t); if (t > best) { best = t; who = st.name; } if (t < min) { min = t; worst = st.name; } }
+  return {best, who, min: isFinite(min) ? min : 0, worst, all, n: all.length};
 }
 function forecastOf(total, fb) {
-  const c = forecastCfg(), pct = fb.best > 0 ? total / fb.best * 100 : 0;
-  return {pct, grade: pct + 1e-9 >= c.t5 ? "5" : pct + 1e-9 >= c.t4 ? "4" : pct + 1e-9 >= c.t3 ? "3" : "2"};
+  const c = forecastCfg(), E = 1e-9;
+  if (c.mode === "rank") {
+    const above = fb.all.filter(v => v > total + E).length, eq = fb.all.filter(v => Math.abs(v - total) <= E).length, n = Math.max(fb.n, 1), share = (above + eq / 2) / n * 100, r = c.rank;
+    const grade = total <= E ? "2" : share <= r.p5 ? "5" : share <= r.p5 + r.p4 ? "4" : share <= r.p5 + r.p4 + r.p3 ? "3" : "2";
+    return {pct: 100 - share, grade, txt: "топ " + Math.max(1, Math.round(share)) + "%", score: null};
+  }
+  if (c.mode === "range") {
+    const span = fb.best - fb.min, x = span > E ? (total - fb.min) / span : 1, r = c.range, p = x * 100;
+    return {pct: p, grade: p + E >= r.t5 ? "5" : p + E >= r.t4 ? "4" : p + E >= r.t3 ? "3" : "2", txt: fmt(Math.round((2 + 3 * x) * 10) / 10), score: 2 + 3 * x};
+  }
+  const pct = fb.best > 0 ? total / fb.best * 100 : 0, r = c.best;
+  return {pct, grade: pct + E >= r.t5 ? "5" : pct + E >= r.t4 ? "4" : pct + E >= r.t3 ? "3" : "2", txt: Math.round(pct) + "%", score: null};
 }
+const forecastHint = (fb, c = forecastCfg()) => c.mode === "rank" ? "Место в рейтинге: «5» — верхние " + c.rank.p5 + "% класса, «4» — следующие " + c.rank.p4 + "%, «3» — следующие " + c.rank.p3 + "%, остальные «2»"
+  : c.mode === "range" ? `Лучший (${fb.who || "—"}, ${fmt(Math.round(fb.best * 10) / 10)}) = 5,0, худший (${fb.worst || "—"}, ${fmt(Math.round(fb.min * 10) / 10)}) = 2,0; «3» от ${c.range.t3}% диапазона, «4» от ${c.range.t4}%, «5» от ${c.range.t5}%`
+  : `Лучший балл ${fmt(Math.round(fb.best * 10) / 10)} (${fb.who || "—"}) = 100%; «3» от ${c.best.t3}%, «4» от ${c.best.t4}%, «5» от ${c.best.t5}%`;
 function forecastDlg(g, fb) {
-  const c = forecastCfg();
+  const c = forecastCfg(), inp = (id, v) => `<input class="num" style="width:64px" inputmode="decimal" id="${id}" value="${v}">`;
   modal(`<div class="hd"><div class="t"><b>Прогноз оценки</b></div></div><div class="bd">
-    <div class="hint">Лучший балл ${fmt(Math.round(fb.best * 10) / 10)}${fb.who ? " (" + esc(fb.who) + ")" : ""} принимается за 100%. Остальные получают процент от него, по процентам выставляется оценка.</div>
-    <div class="row" style="margin:10px 0;flex-wrap:wrap"><span class="hint">«3» от</span><input class="num" style="width:64px" inputmode="decimal" id="fc3" value="${c.t3}">%<span class="hint">«4» от</span><input class="num" style="width:64px" inputmode="decimal" id="fc4" value="${c.t4}">%<span class="hint">«5» от</span><input class="num" style="width:64px" inputmode="decimal" id="fc5" value="${c.t5}">%</div>
-    <label>Лучший балл брать</label><select id="fcs"><option value="class" ${c.scope !== "group" ? "selected" : ""}>по всему классу (обе группы)</option><option value="group" ${c.scope === "group" ? "selected" : ""}>только в этой группе</option></select>
-    <div class="hint" style="margin-top:8px">Ниже порога «3» прогноз «2». Прогноз не меняет настоящие оценки: он показывает, где ученик относительно лучшего в классе.</div></div>
+    <label>Способ</label><select id="fcm"><option value="range" ${c.mode === "range" ? "selected" : ""}>Лучший 5, худший 2, остальные между ними</option><option value="rank" ${c.mode === "rank" ? "selected" : ""}>По месту в рейтинге (доли класса)</option><option value="best" ${c.mode === "best" ? "selected" : ""}>Процент от лучшего балла</option></select>
+    <div id="fcR" style="margin-top:10px"><div class="hint">Ученик ставится на шкалу между худшим и лучшим результатом (0% — худший, 100% — лучший). Подходит, когда баллов ещё мало. Пороги в процентах диапазона:</div>
+      <div class="row" style="margin:8px 0;flex-wrap:wrap"><span class="hint">«3» от</span>${inp("r3", c.range.t3)}%<span class="hint">«4» от</span>${inp("r4", c.range.t4)}%<span class="hint">«5» от</span>${inp("r5", c.range.t5)}%</div>
+      <div class="hint">По умолчанию 17 / 50 / 83: это обычное округление 2 + 3 × доля диапазона до целого.</div></div>
+    <div id="fcK" style="margin-top:10px"><div class="hint">Оценка зависит только от места среди одноклассников, не от самих баллов: один выдающийся ученик не «обнуляет» остальных. Доли класса:</div>
+      <div class="row" style="margin:8px 0;flex-wrap:wrap"><span class="hint">«5» верхним</span>${inp("k5", c.rank.p5)}%<span class="hint">«4» следующим</span>${inp("k4", c.rank.p4)}%<span class="hint">«3» следующим</span>${inp("k3", c.rank.p3)}%</div>
+      <div class="hint">Остальные получают «2». Ученик с нулевым результатом всегда «2».</div></div>
+    <div id="fcB" style="margin-top:10px"><div class="hint">Лучший результат принимается за 100%, остальные получают процент от него. Пороги:</div>
+      <div class="row" style="margin:8px 0;flex-wrap:wrap"><span class="hint">«3» от</span>${inp("b3", c.best.t3)}%<span class="hint">«4» от</span>${inp("b4", c.best.t4)}%<span class="hint">«5» от</span>${inp("b5", c.best.t5)}%</div></div>
+    <label style="margin-top:6px">Кого сравнивать</label><select id="fcs"><option value="class" ${c.scope !== "group" ? "selected" : ""}>весь класс (обе группы)</option><option value="group" ${c.scope === "group" ? "selected" : ""}>только эту группу</option></select>
+    <div class="hint" style="margin-top:8px">Прогноз не меняет настоящие оценки и шкалу.</div></div>
     <div class="ft"><button class="btn flat" id="fcr" style="margin-right:auto">По умолчанию</button><button class="btn flat" data-close>Отмена</button><button class="btn pri" id="fcok">Сохранить</button></div>`,
   (m, close) => {
+    const show = () => { const v = m.querySelector("#fcm").value; m.querySelector("#fcR").style.display = v === "range" ? "" : "none"; m.querySelector("#fcK").style.display = v === "rank" ? "" : "none"; m.querySelector("#fcB").style.display = v === "best" ? "" : "none"; };
+    m.querySelector("#fcm").onchange = show; show();
     m.querySelector("#fcr").onclick = () => { S().forecast = undefined; S().ts = now(); changed(); close(); renderSummary(g); };
     m.querySelector("#fcok").onclick = () => {
-      const a = num(m.querySelector("#fc3").value), b = num(m.querySelector("#fc4").value), d = num(m.querySelector("#fc5").value);
-      if ([a, b, d].some(v => v == null || v < 0 || v > 200) || !(a <= b && b <= d)) return toast("Пороги: числа по возрастанию, например 60, 71, 85");
-      S().forecast = {t3: a, t4: b, t5: d, scope: m.querySelector("#fcs").value}; S().ts = now(); changed(); close(); renderSummary(g);
+      const n = id => num(m.querySelector("#" + id).value), ok3 = (a, b, d) => [a, b, d].every(v => v != null && v >= 0 && v <= 200) && a <= b && b <= d;
+      const r = [n("r3"), n("r4"), n("r5")], b = [n("b3"), n("b4"), n("b5")], k = [n("k5"), n("k4"), n("k3")];
+      if (!ok3(...r) || !ok3(...b)) return toast("Пороги: числа по возрастанию, например 17, 50, 83");
+      if (k.some(v => v == null || v < 0) || k[0] + k[1] + k[2] > 100) return toast("Доли класса: числа, в сумме не больше 100");
+      S().forecast = {mode: m.querySelector("#fcm").value, scope: m.querySelector("#fcs").value, range: {t3: r[0], t4: r[1], t5: r[2]}, best: {t3: b[0], t4: b[1], t5: b[2]}, rank: {p5: k[0], p4: k[1], p3: k[2]}}; S().ts = now(); changed(); close(); renderSummary(g);
     };
   });
 }
@@ -2470,14 +2495,14 @@ function renderSummary(g) {
   };
   let head, body;
   if (!det) {
-    head = `<th>№</th>${th("name", "Ученик", "n")}${th("total", "Всего")}<th>Оценка</th>${th("fc", "Прогноз<small>от лучшего</small>")}
+    head = `<th>№</th>${th("name", "Ученик", "n")}${th("total", "Всего")}<th>Оценка</th>${th("fc", `Прогноз<small>${fcc.mode === "rank" ? "по месту" : fcc.mode === "range" ? "лучший 5, худший 2" : "от лучшего"}</small>`)}
       ${th("cw", `Текущие<small>из ${fmt(s.courseworkMax)}</small>`)}${th("exam", `Итоговая<small>из ${fmt(s.examMax)}</small>`)}
       ${th("rk", "РК<small>средний %</small>")}${th("bonus", "Доп.<small>баллы</small>")}
       ${s.categories.map(c => c.id === ac ? th("att", "Посещено<small>из прошедших</small>") : th("cat:" + c.id, `${esc(c.name)}${c.cap > 0 ? `<small>до ${fmt(c.cap)}</small>` : ""}`)).join("")}
       ${th("absU", "Пропуски<small>неуваж.</small>")}${th("absE", "Пропуски<small>уваж.</small>")}${peer.db ? th("absAll", "Пропуски<small>оба журнала</small>") : ""}`;
     body = rows.map((x, n) => `<tr class="${x.risk ? "risk" : ""}"><td class="hint">${n + 1}</td><td class="n" data-s="${x.s.id}">${x.risk ? `<span title="${esc(x.risk)}">⚠ </span>` : ""}${esc(x.s.name)}${grpTag(g, x.s.id)}${x.r.sus.length >= 2 ? ` <small style="color:var(--sub);opacity:.7" title="Возможное списывание: ${esc(x.r.sus.join(", "))}">⚑${x.r.sus.length}</small>` : ""}</td>
       <td><b style="font-size:17px">${fmt(x.r.total)}</b></td><td>${x.r.grade ? `<span class="grade" style="background:${gradeColor(x.r.grade)}">${esc(x.r.grade)}</span>` : ""}</td>
-      <td title="${fmt(Math.round(x.r.total * 10) / 10)} из ${fmt(Math.round(fb.best * 10) / 10)} у лучшего (${esc(fb.who)})"><span class="grade" style="background:${gradeColor(x.fc.grade)}">${x.fc.grade}</span> <small class="hint">${Math.round(x.fc.pct)}%</small></td>
+      <td title="${esc(forecastHint(fb, fcc))}"><span class="grade" style="background:${gradeColor(x.fc.grade)}">${x.fc.grade}</span> <small class="hint">${esc(x.fc.txt)}</small></td>
       <td><b>${fmt(x.r.cw)}</b></td><td><input class="num" inputmode="decimal" data-ex="${x.s.id}" value="${x.r.hasExam ? fmt(x.r.exam) : ""}" placeholder="—"></td>
       <td title="${x.r.rk.filter(y => y.sc).map(y => y.w.name + ": " + pctTxt(y.sc.pct)).join(", ")}">${x.r.rkAvg == null ? `<span class="hint">—</span>` : `<b>${pctTxt(x.r.rkAvg)}</b>`}</td>
       <td class="${ptsCls(x.r.bonus)}">${x.r.bonus ? (x.r.bonus > 0 ? "+" : "") + fmt(x.r.bonus) : ""}</td>
