@@ -1908,7 +1908,7 @@ function expCatalog(g) {
   c.push(["lessons", "Уроки по дням: отметки в клетках", true], ["att", "Посещено (из проведённых уроков)", false], ["attp", "Посещаемость, %", false],
     ["absu", "Пропуски без уважительной (Н)", false], ["abse", "Пропуски по уважительной (УП)", false], ["cw", "Работа на уроке, баллы" + (cap ? ` (до ${fmt(cap)})` : ""), true]);
   for (const t of cwT) c.push(["cnt:" + t.id, `«${t.short}» ${t.name}: сколько раз`, false], ["pts:" + t.id, `«${t.short}» ${t.name}: баллы`, false]);
-  c.push(["rk", "РК: баллы одним столбцом", true], ["rkeach", "Каждая РК отдельно: баллы", false], ["rkpct", "РК: средний процент", false], ["total", "Всего баллов", true], ["grade", "Оценка", false], ["fc", "Прогноз оценки (относительно класса)", false], ["fcp", "Прогноз: показатель (балл 2–5, процент или место)", false], ["place", "Место по сумме баллов", false]);
+  c.push(["rk", "РК: баллы одним столбцом", true], ["rkeach", "Каждая РК отдельно: баллы", false], ["rkpct", "РК: средний процент", false], ["total", "Всего баллов", true], ["grade", "Оценка", false], ["fc", "Прогноз оценки (относительно класса)", true], ["fcp", "Прогноз: показатель (балл 2–5, процент или место)", true], ["place", "Место по сумме баллов", false]);
   return c.map(([id, label, def]) => ({id, label, def}));
 }
 const expOrder = (cat, c) => { const ids = cat.map(x => x.id), o = (c.ord || []).filter(i => ids.includes(i)); for (const i of ids) if (!o.includes(i)) o.push(i); return o; };
